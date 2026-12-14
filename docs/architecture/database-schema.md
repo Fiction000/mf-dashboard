@@ -120,6 +120,47 @@ erDiagram
         text updated_at
     }
 
+    transaction_category_overrides {
+        integer id PK
+        text mf_id UK
+        text category
+        text sub_category
+        text note
+        text created_at
+        text updated_at
+    }
+
+    merchant_category_rules {
+        integer id PK
+        text match_type "exact_normalized/regex/paypal_merchant"
+        text pattern
+        text tx_type "expense/income/any"
+        text category
+        text sub_category
+        integer priority
+        boolean enabled
+        text source
+        text created_at
+        text updated_at
+    }
+
+    merchant_ai_classifications {
+        integer id PK
+        text normalized_merchant
+        text tx_type "expense/income"
+        text category
+        text sub_category
+        text status "applied/needs_review/abstained/opaque/error"
+        real confidence
+        text probabilities_json
+        boolean is_opaque
+        text model
+        text prompt_version
+        text classified_at
+        text created_at
+        text updated_at
+    }
+
     cash_flow_periods {
         integer id PK
         text month UK "accounting month"
@@ -222,28 +263,33 @@ erDiagram
 
 ## Indexes
 
-| Table                       | Index                                              | Type   | Columns                                   |
-| --------------------------- | -------------------------------------------------- | ------ | ----------------------------------------- |
-| group_accounts              | group_accounts_group_account_idx                   | UNIQUE | group_id, account_id                      |
-| group_accounts              | group_accounts_group_id_idx                        | INDEX  | group_id                                  |
-| group_accounts              | group_accounts_account_id_idx                      | INDEX  | account_id                                |
-| daily_snapshots             | daily_snapshots_date_idx                           | INDEX  | date                                      |
-| holding_values              | holding_values_holding_snapshot_idx                | UNIQUE | holding_id, snapshot_id                   |
-| holdings                    | holdings_account_id_idx                            | INDEX  | account_id                                |
-| accounts                    | accounts_category_id_idx                           | INDEX  | category_id                               |
-| transactions                | transactions_date_idx                              | INDEX  | date                                      |
-| transactions                | transactions_account_id_idx                        | INDEX  | account_id                                |
-| cash_flow_periods           | cash_flow_periods_month_idx                        | UNIQUE | month                                     |
-| bank_forecast_dismissals    | bank_forecast_dismissals_candidate_idx             | UNIQUE | account_id, direction, recurring_identity |
-| bank_forecast_dismissals    | bank_forecast_dismissals_account_id_idx            | INDEX  | account_id                                |
-| bank_forecast_manual_events | bank_forecast_manual_events_group_account_date_idx | INDEX  | group_id, account_id, date                |
-| asset_history               | asset_history_group_date_idx                       | UNIQUE | group_id, date                            |
-| asset_history               | asset_history_group_id_idx                         | INDEX  | group_id                                  |
-| asset_history_categories    | asset_history_categories_history_category_idx      | UNIQUE | asset_history_id, category_name           |
-| spending_targets            | spending_targets_group_category_idx                | UNIQUE | group_id, large_category_id               |
-| spending_targets            | spending_targets_group_id_idx                      | INDEX  | group_id                                  |
-| analytics_reports           | analytics_reports_group_date_idx                   | UNIQUE | group_id, date                            |
-| analytics_reports           | analytics_reports_group_id_idx                     | INDEX  | group_id                                  |
+| Table                          | Index                                              | Type   | Columns                                   |
+| ------------------------------ | -------------------------------------------------- | ------ | ----------------------------------------- |
+| group_accounts                 | group_accounts_group_account_idx                   | UNIQUE | group_id, account_id                      |
+| group_accounts                 | group_accounts_group_id_idx                        | INDEX  | group_id                                  |
+| group_accounts                 | group_accounts_account_id_idx                      | INDEX  | account_id                                |
+| daily_snapshots                | daily_snapshots_date_idx                           | INDEX  | date                                      |
+| holding_values                 | holding_values_holding_snapshot_idx                | UNIQUE | holding_id, snapshot_id                   |
+| holdings                       | holdings_account_id_idx                            | INDEX  | account_id                                |
+| accounts                       | accounts_category_id_idx                           | INDEX  | category_id                               |
+| transactions                   | transactions_date_idx                              | INDEX  | date                                      |
+| transactions                   | transactions_account_id_idx                        | INDEX  | account_id                                |
+| transaction_category_overrides | transaction_category_overrides_mf_id_unique        | UNIQUE | mf_id                                     |
+| merchant_category_rules        | merchant_category_rules_enabled_priority_idx       | INDEX  | enabled, priority                         |
+| merchant_category_rules        | merchant_category_rules_match_type_pattern_idx     | INDEX  | match_type, pattern                       |
+| merchant_ai_classifications    | merchant_ai_classifications_merchant_type_idx      | UNIQUE | normalized_merchant, tx_type              |
+| merchant_ai_classifications    | merchant_ai_classifications_status_idx             | INDEX  | status                                    |
+| cash_flow_periods              | cash_flow_periods_month_idx                        | UNIQUE | month                                     |
+| bank_forecast_dismissals       | bank_forecast_dismissals_candidate_idx             | UNIQUE | account_id, direction, recurring_identity |
+| bank_forecast_dismissals       | bank_forecast_dismissals_account_id_idx            | INDEX  | account_id                                |
+| bank_forecast_manual_events    | bank_forecast_manual_events_group_account_date_idx | INDEX  | group_id, account_id, date                |
+| asset_history                  | asset_history_group_date_idx                       | UNIQUE | group_id, date                            |
+| asset_history                  | asset_history_group_id_idx                         | INDEX  | group_id                                  |
+| asset_history_categories       | asset_history_categories_history_category_idx      | UNIQUE | asset_history_id, category_name           |
+| spending_targets               | spending_targets_group_category_idx                | UNIQUE | group_id, large_category_id               |
+| spending_targets               | spending_targets_group_id_idx                      | INDEX  | group_id                                  |
+| analytics_reports              | analytics_reports_group_date_idx                   | UNIQUE | group_id, date                            |
+| analytics_reports              | analytics_reports_group_id_idx                     | INDEX  | group_id                                  |
 
 ## ON DELETE Actions
 

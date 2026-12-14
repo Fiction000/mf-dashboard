@@ -1,9 +1,8 @@
+import { readFileSync } from "node:fs";
 import type { Page } from "playwright";
 import { describe, expect, test, vi } from "vitest";
 import { applyCategoryDecisions } from "./apply.js";
 import type { ResolvedCategoryDecision } from "./types.js";
-
-type TestUpdater = NonNullable<Parameters<typeof applyCategoryDecisions>[0]["updater"]>;
 
 function decision(mfId: string): ResolvedCategoryDecision {
   return {
@@ -36,71 +35,56 @@ function decision(mfId: string): ResolvedCategoryDecision {
   };
 }
 
-describe("applyCategoryDecisions", () => {
-  test("/cf/updateにカテゴリIDを渡して成功件数を返す", async () => {
-    const updater = vi.fn<TestUpdater>().mockResolvedValue({ ok: true, status: 200 });
+describe("applyCategoryDecisions (MF write-back blockade)", () => {
+  test("PUT /cf/update への書き戻しを完全に遮断し、updater も page.evaluate も呼ばない", async () => {
+    const evaluate = vi.fn<() => Promise<unknown>>();
+    const updater = vi.fn<() => Promise<{ ok: boolean; status: number }>>();
+    const warn = vi.fn<(...args: unknown[]) => void>();
     const resolvedDecision = decision("tx-1");
 
     const result = await applyCategoryDecisions({
-      page: {} as Page,
+      page: { evaluate } as unknown as Page,
       csrfToken: "csrf",
       decisions: [resolvedDecision],
-      updater,
-    });
-
-    expect(result.appliedCount).toBe(1);
-    expect(result.appliedDecisions).toEqual([resolvedDecision]);
-    expect(updater).toHaveBeenCalledWith({} as Page, "csrf", "tx-1", {
-      largeCategoryId: "11",
-      middleCategoryId: "41",
-      isIncome: false,
-      isTarget: true,
-    });
-  });
-
-  test("計算対象外の取引はisTarget=falseで更新する", async () => {
-    const updater = vi.fn<TestUpdater>().mockResolvedValue({ ok: true, status: 200 });
-    const excludedDecision = decision("tx-excluded");
-    excludedDecision.transaction.isExcludedFromCalculation = true;
-
-    await applyCategoryDecisions({
-      page: {} as Page,
-      csrfToken: "csrf",
-      decisions: [excludedDecision],
-      updater,
-    });
-
-    expect(updater).toHaveBeenCalledWith({} as Page, "csrf", "tx-excluded", {
-      largeCategoryId: "11",
-      middleCategoryId: "41",
-      isIncome: false,
-      isTarget: false,
-    });
-  });
-
-  test("更新失敗時もthrowせずwarnして未反映として扱う", async () => {
-    const warn = vi.fn<(...args: unknown[]) => void>();
-    const updater = vi
-      .fn<TestUpdater>()
-      .mockResolvedValueOnce({ ok: false, status: 500 })
-      .mockRejectedValueOnce(new Error("network"));
-
-    const result = await applyCategoryDecisions({
-      page: {} as Page,
-      csrfToken: "csrf",
-      decisions: [decision("tx-1"), decision("tx-2")],
       updater,
       warn,
     });
 
-    expect(result.appliedCount).toBe(0);
-    expect(result.appliedDecisions).toEqual([]);
-    expect(warn.mock.calls).toEqual([
-      ["Failed to update transaction category (status: 500)."],
-      ["Failed to update transaction category (code: CATEGORY_UPDATE_REQUEST_FAILED)."],
-    ]);
+    expect(result).toEqual({
+      appliedCount: 0,
+      appliedDecisions: [],
+      remoteWriteBlocked: true,
+    });
+    expect(updater).not.toHaveBeenCalled();
+    expect(evaluate).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(
+      "Blocked remote Money Forward category write-back (/cf/update is disabled; 1 decision(s) not sent).",
+    );
     expect(JSON.stringify(warn.mock.calls)).not.toContain("tx-1");
-    expect(JSON.stringify(warn.mock.calls)).not.toContain("tx-2");
-    expect(JSON.stringify(warn.mock.calls)).not.toContain("network");
+  });
+
+  test("決定が空の場合は warn せずに 0 件で返却する", async () => {
+    const evaluate = vi.fn<() => Promise<unknown>>();
+    const warn = vi.fn<(...args: unknown[]) => void>();
+
+    const result = await applyCategoryDecisions({
+      page: { evaluate } as unknown as Page,
+      decisions: [],
+      warn,
+    });
+
+    expect(result).toEqual({
+      appliedCount: 0,
+      appliedDecisions: [],
+      remoteWriteBlocked: true,
+    });
+    expect(evaluate).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  test("apply.ts ソースコードが updateTransactionCategory をインポートしていない", () => {
+    const source = readFileSync(new URL("./apply.ts", import.meta.url), "utf8");
+    expect(source).not.toContain("updateTransactionCategory");
+    expect(source).not.toContain("hooks/helpers");
   });
 });

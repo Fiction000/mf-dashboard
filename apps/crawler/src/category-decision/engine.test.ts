@@ -307,4 +307,19 @@ describe("CategoryDecisionEngine", () => {
     expect(llmDecider).not.toHaveBeenCalled();
     expect(usage.llmCallsUsed).toBe(0);
   });
+
+  test("CategoryDecisionEngine は入力トランザクションの raw カテゴリを書き換えない", async () => {
+    const input = tx({ mfId: "tx-raw", category: "未分類", subCategory: null });
+    const config: NormalizedCategoryDecisionConfig = {
+      llm: { enabled: false, maxPerRun: 5, minConfidence: 0.65 },
+      rules: [{ descriptionContains: "Service A", category: "食費", subCategory: "食料品" }],
+    };
+    const engine = new CategoryDecisionEngine({ config, candidates });
+
+    const [result] = await engine.decideMany([input]);
+
+    expect(result?.decision.category).toBe("食費");
+    expect(input.category).toBe("未分類");
+    expect(input.subCategory).toBeNull();
+  });
 });

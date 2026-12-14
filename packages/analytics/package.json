@@ -10,6 +10,10 @@
     "./chat/tools": "./src/chat/tools.ts",
     "./config": "./src/config.ts",
     "./categorization": "./src/categorization.ts",
+    "./category-classifier/normalize": "./src/category-classifier/normalize.ts",
+    "./category-classifier/rules": "./src/category-classifier/rules.ts",
+    "./category-classifier/gemini-decisions": "./src/category-classifier/gemini-decisions.ts",
+    "./category-classifier/pipeline": "./src/category-classifier/pipeline.ts",
     "./insights/analysis-tools": "./src/insights/analysis-tools.ts",
     "./insights/tools": "./src/insights/tools.ts",
     "./bank-balance-forecast": "./src/bank-balance-forecast.ts",
@@ -19,6 +23,7 @@
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
+    "classify:dry-run": "tsx scripts/classify-dry-run.ts",
     "generate:demo-insights": "DB_PATH=../../data/demo.db tsx --env-file=../../.env scripts/generate-demo-insights.ts"
   },
   "dependencies": {

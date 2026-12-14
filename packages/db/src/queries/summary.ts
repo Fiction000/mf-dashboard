@@ -1,6 +1,10 @@
 import { getJstDateParts, getJstYearMonthKey } from "@mf-dashboard/date-utils";
 import { eq, and, like, sql, inArray, or, notInArray } from "drizzle-orm";
 import { getDb, type Db, schema } from "../index";
+import {
+  loadCategoryResolutionContext,
+  resolveEffectiveCategory,
+} from "../shared/effective-category";
 import { resolveGroupId, getAccountIdsForGroup } from "../shared/group-filter";
 import {
   createNormalTransactionMirrorKeys,
@@ -492,27 +496,31 @@ export async function getMonthlyCategoryTotals(
   const accountIds = await getAccountIdsForGroup(db, groupId);
   if (accountIds.length === 0) return [];
 
-  // Aggregate transactions by category for the given month
+  // Fetch transactions for the given month and resolve effective categories locally
   // Includes: regular income/expense + transfers from/to outside the group
-  const results = await db
-    .select({
-      category: schema.transactions.category,
-      type: schema.transactions.type,
-      transferTargetAccountId: schema.transactions.transferTargetAccountId,
-      accountId: schema.transactions.accountId,
-      totalAmount: sql<number>`sum(${schema.transactions.amount})`.as("total_amount"),
-    })
-    .from(schema.transactions)
-    .where(
-      and(like(schema.transactions.date, `${month}%`), buildGroupTransactionCondition(accountIds)),
-    )
-    .groupBy(
-      schema.transactions.category,
-      schema.transactions.type,
-      schema.transactions.transferTargetAccountId,
-      schema.transactions.accountId,
-    )
-    .all();
+  const [rows, categoryContext] = await Promise.all([
+    db
+      .select({
+        mfId: schema.transactions.mfId,
+        description: schema.transactions.description,
+        category: schema.transactions.category,
+        subCategory: schema.transactions.subCategory,
+        type: schema.transactions.type,
+        isTransfer: schema.transactions.isTransfer,
+        transferTargetAccountId: schema.transactions.transferTargetAccountId,
+        accountId: schema.transactions.accountId,
+        amount: schema.transactions.amount,
+      })
+      .from(schema.transactions)
+      .where(
+        and(
+          like(schema.transactions.date, `${month}%`),
+          buildGroupTransactionCondition(accountIds),
+        ),
+      )
+      .all(),
+    loadCategoryResolutionContext(db),
+  ]);
 
   // Transform results: transfers should be treated as income/expense based on classifyTransfer
   // This matches the logic in getMonthlySummaryByMonth / getDeduplicatedTransferIncome
@@ -520,25 +528,32 @@ export async function getMonthlyCategoryTotals(
   const categoryMap = new Map<string, CategoryTotal>();
 
   const accountIdSet = new Set(accountIds);
+  const transferClassificationCache = new Map<string, "income" | "expense" | null>();
 
-  for (const r of results) {
-    let effectiveCategory = r.category;
+  for (const r of rows) {
+    let effectiveCategory: string | null = r.category;
     let effectiveType: "income" | "expense" = r.type as "income" | "expense";
 
     if (r.type === "transfer" && r.transferTargetAccountId !== null && r.accountId !== null) {
-      // classifyTransferで振替の分類を判定
-      const classification = await classifyTransfer(
-        db,
-        accountIdSet,
-        r.accountId,
-        r.transferTargetAccountId,
-      );
+      const cacheKey = `${r.accountId}:${r.transferTargetAccountId}`;
+      let classification = transferClassificationCache.get(cacheKey);
+      if (classification === undefined) {
+        classification = await classifyTransfer(
+          db,
+          accountIdSet,
+          r.accountId,
+          r.transferTargetAccountId,
+        );
+        transferClassificationCache.set(cacheKey, classification);
+      }
       if (classification === null) {
         // 内部振替として除外
         continue;
       }
       effectiveCategory = classification === "income" ? "収入" : "支出";
       effectiveType = classification;
+    } else {
+      effectiveCategory = resolveEffectiveCategory(r, categoryContext).category;
     }
 
     // Skip if category is still null (shouldn't happen after above logic)
@@ -547,12 +562,12 @@ export async function getMonthlyCategoryTotals(
     const key = `${effectiveCategory}-${effectiveType}`;
     const existing = categoryMap.get(key);
     if (existing) {
-      existing.totalAmount += r.totalAmount;
+      existing.totalAmount += r.amount;
     } else {
       categoryMap.set(key, {
         category: effectiveCategory,
         type: effectiveType,
-        totalAmount: r.totalAmount,
+        totalAmount: r.amount,
       });
     }
   }
