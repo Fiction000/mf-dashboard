@@ -1,4 +1,4 @@
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import type { DbExecutor } from "../index";
 import * as schema from "../schema/schema";
 import { normalizeMerchantKey } from "../shared/merchant-normalization";
@@ -174,6 +174,153 @@ export async function deleteMerchantCategoryRule(db: DbExecutor, id: number): Pr
   return result.rowsAffected > 0;
 }
 
+export interface SeedMerchantCategoryRuleInput {
+  matchType: MerchantRuleMatchType;
+  pattern: string;
+  txType?: MerchantRuleTxType;
+  category: string;
+  subCategory: string;
+  priority?: number;
+  enabled?: boolean;
+}
+
+export interface UpsertSeedRulesSummary {
+  inserted: number;
+  updated: number;
+  unchanged: number;
+}
+
+function makeRuleLookupKey(
+  matchType: MerchantRuleMatchType,
+  pattern: string,
+  txType: MerchantRuleTxType,
+): string {
+  return `${matchType}\0${txType}\0${pattern}`;
+}
+
+/**
+ * Idempotently upsert deterministic seed rules (`source = 'seed'`).
+ * Never modifies or overwrites user-created rules (`source = 'user'`).
+ */
+export async function upsertSeedMerchantCategoryRules(
+  db: DbExecutor,
+  rules: readonly SeedMerchantCategoryRuleInput[],
+): Promise<UpsertSeedRulesSummary> {
+  const existing = await db
+    .select()
+    .from(schema.merchantCategoryRules)
+    .where(eq(schema.merchantCategoryRules.source, "seed"))
+    .all();
+
+  const existingByKey = new Map(
+    existing.map((row) => [makeRuleLookupKey(row.matchType, row.pattern, row.txType), row]),
+  );
+
+  let inserted = 0;
+  let updated = 0;
+  let unchanged = 0;
+
+  for (const rule of rules) {
+    const txType = rule.txType ?? "any";
+    const storedPattern =
+      rule.matchType === "regex" ? rule.pattern : normalizeMerchantKey(rule.pattern);
+    const priority = rule.priority ?? 0;
+    const enabled = rule.enabled ?? true;
+    const key = makeRuleLookupKey(rule.matchType, storedPattern, txType);
+    const current = existingByKey.get(key);
+
+    if (!current) {
+      const created = await createMerchantCategoryRule(db, {
+        matchType: rule.matchType,
+        pattern: storedPattern,
+        txType,
+        category: rule.category,
+        subCategory: rule.subCategory,
+        priority,
+        enabled,
+        source: "seed",
+      });
+      existingByKey.set(key, created);
+      inserted += 1;
+    } else if (
+      current.category !== rule.category ||
+      current.subCategory !== rule.subCategory ||
+      current.priority !== priority ||
+      current.enabled !== enabled
+    ) {
+      const next = await updateMerchantCategoryRule(db, current.id, {
+        category: rule.category,
+        subCategory: rule.subCategory,
+        priority,
+        enabled,
+      });
+      if (next) {
+        existingByKey.set(key, next);
+      }
+      updated += 1;
+    } else {
+      unchanged += 1;
+    }
+  }
+
+  return { inserted, updated, unchanged };
+}
+
+export interface UpsertUserMerchantCategoryRuleInput {
+  normalizedMerchant: string;
+  txType: "expense" | "income";
+  category: string;
+  subCategory: string;
+  priority?: number;
+}
+
+/**
+ * Upsert a high-priority user-promoted exact_normalized rule (`source = 'user'`, default priority 1000).
+ * Converges on repeat or revised promotions for the same `(pattern, txType)` without duplicating rows.
+ */
+export async function upsertUserMerchantCategoryRule(
+  db: DbExecutor,
+  input: UpsertUserMerchantCategoryRuleInput,
+) {
+  const pattern = normalizeMerchantKey(input.normalizedMerchant);
+  const priority = input.priority ?? 1000;
+
+  const existing = await db
+    .select()
+    .from(schema.merchantCategoryRules)
+    .where(
+      and(
+        eq(schema.merchantCategoryRules.source, "user"),
+        eq(schema.merchantCategoryRules.matchType, "exact_normalized"),
+        eq(schema.merchantCategoryRules.pattern, pattern),
+        eq(schema.merchantCategoryRules.txType, input.txType),
+      ),
+    )
+    .orderBy(asc(schema.merchantCategoryRules.id))
+    .get();
+
+  if (existing) {
+    const updated = await updateMerchantCategoryRule(db, existing.id, {
+      category: input.category,
+      subCategory: input.subCategory,
+      priority,
+      enabled: true,
+    });
+    return updated ?? existing;
+  }
+
+  return createMerchantCategoryRule(db, {
+    matchType: "exact_normalized",
+    pattern,
+    txType: input.txType,
+    category: input.category,
+    subCategory: input.subCategory,
+    priority,
+    enabled: true,
+    source: "user",
+  });
+}
+
 // ============================================================================
 // 3. merchant_ai_classifications
 // ============================================================================
@@ -274,4 +421,22 @@ export async function listMerchantAiClassifications(
       .all();
   }
   return baseQuery.orderBy(desc(schema.merchantAiClassifications.classifiedAt)).all();
+}
+
+export async function listNonTransferTransactionsForClassification(db: DbExecutor) {
+  return db
+    .select({
+      description: schema.transactions.description,
+      type: schema.transactions.type,
+      category: schema.transactions.category,
+      subCategory: schema.transactions.subCategory,
+    })
+    .from(schema.transactions)
+    .where(
+      and(
+        eq(schema.transactions.isTransfer, false),
+        inArray(schema.transactions.type, ["expense", "income"]),
+      ),
+    )
+    .all();
 }

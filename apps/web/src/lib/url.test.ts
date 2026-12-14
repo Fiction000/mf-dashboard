@@ -10,6 +10,7 @@ describe("extractGroupIdFromPath", () => {
     expect(extractGroupIdFromPath("/cf")).toBe(null);
     expect(extractGroupIdFromPath("/bs")).toBe(null);
     expect(extractGroupIdFromPath("/accounts")).toBe(null);
+    expect(extractGroupIdFromPath("/categories/review")).toBe(null);
   });
 
   it("returns null for known paths with trailing slash", () => {

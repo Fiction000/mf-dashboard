@@ -1,5 +1,6 @@
 import { isLLMEnabled } from "@mf-dashboard/analytics/config";
 import { getAllGroups, getCurrentGroup, isDatabaseAvailable } from "@mf-dashboard/db";
+import { getCategoryReviewQueueCount } from "@mf-dashboard/db/queries/category-review";
 import { DatabaseZap } from "lucide-react";
 import "./globals.css";
 import type { ReactNode } from "react";
@@ -37,8 +38,11 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
       </div>
     );
   } else {
-    const groups = await getAllGroups();
-    const currentGroup = await getCurrentGroup();
+    const [groups, currentGroup, reviewQueueCount] = await Promise.all([
+      getAllGroups(),
+      getCurrentGroup(),
+      getCategoryReviewQueueCount(),
+    ]);
     const defaultGroupId = currentGroup?.id ?? groups[0]?.id ?? null;
     const dashboard = (
       <SidebarProvider>
@@ -53,7 +57,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
           notifications={<AccountNotifications />}
         />
         <div className="flex pt-14">
-          <Sidebar />
+          <Sidebar reviewQueueCount={reviewQueueCount} />
           <main className="flex-1 lg:ml-60 overflow-x-hidden px-4 py-6 lg:px-8">
             <div className="max-w-7xl mx-auto w-full">{children}</div>
           </main>

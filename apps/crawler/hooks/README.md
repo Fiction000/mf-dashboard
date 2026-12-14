@@ -46,22 +46,16 @@ export default hook;
 
 `src/hooks/helpers.ts` に共通ユーティリティが用意されています。
 
-| 関数                                                      | 説明                                     |
-| --------------------------------------------------------- | ---------------------------------------- |
-| `getCsrfToken(page)`                                      | ページから CSRF トークンを取得する       |
-| `getTransactionRows(page)`                                | `/cf` ページの取引一覧の行を取得する     |
-| `getTransactionId(row)`                                   | 取引行からトランザクション ID を取得する |
-| `updateTransactionCategory(page, csrfToken, id, options)` | 取引のカテゴリを API 経由で更新する      |
+| 関数                       | 説明                                     |
+| -------------------------- | ---------------------------------------- |
+| `getCsrfToken(page)`       | ページから CSRF トークンを取得する       |
+| `getTransactionRows(page)` | `/cf` ページの取引一覧の行を取得する     |
+| `getTransactionId(row)`    | 取引行からトランザクション ID を取得する |
 
 ### 使用例
 
 ```ts
-import {
-  getCsrfToken,
-  getTransactionId,
-  getTransactionRows,
-  updateTransactionCategory,
-} from "../src/hooks/helpers.js";
+import { getTransactionId, getTransactionRows } from "../src/hooks/helpers.js";
 import type { Hook } from "../src/hooks/types.js";
 
 const hook: Hook = async (page) => {
@@ -69,9 +63,6 @@ const hook: Hook = async (page) => {
     waitUntil: "domcontentloaded",
   });
   await page.waitForTimeout(2000);
-
-  const csrfToken = await getCsrfToken(page);
-  if (!csrfToken) return;
 
   const rows = getTransactionRows(page);
   const rowCount = await rows.count();
@@ -81,22 +72,9 @@ const hook: Hook = async (page) => {
     const id = await getTransactionId(row);
     if (!id) continue;
 
-    // カテゴリを更新
-    await updateTransactionCategory(page, csrfToken, id, {
-      largeCategoryId: "11", // 大カテゴリ ID
-      middleCategoryId: "41", // 中カテゴリ ID
-    });
+    // 任意の読み取り処理...
   }
 };
 
 export default hook;
 ```
-
-## `updateTransactionCategory` のオプション
-
-| プロパティ         | 型        | 必須 | デフォルト | 説明             |
-| ------------------ | --------- | ---- | ---------- | ---------------- |
-| `largeCategoryId`  | `string`  | Yes  | —          | 大カテゴリ ID    |
-| `middleCategoryId` | `string`  | Yes  | —          | 中カテゴリ ID    |
-| `isIncome`         | `boolean` | No   | `false`    | 収入かどうか     |
-| `isTarget`         | `boolean` | No   | `true`     | 集計対象かどうか |
