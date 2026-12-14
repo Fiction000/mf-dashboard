@@ -561,6 +561,12 @@ function createScopedDatabaseSql(databasePath: string, groupId: string): string 
       SELECT * FROM source.spending_targets WHERE group_id = ${selectedGroup};
     CREATE TABLE analytics_reports AS
       SELECT * FROM source.analytics_reports WHERE 0;
+    CREATE TABLE transaction_category_overrides AS
+      SELECT * FROM source.transaction_category_overrides WHERE 0;
+    CREATE TABLE merchant_category_rules AS
+      SELECT * FROM source.merchant_category_rules WHERE 0;
+    CREATE TABLE merchant_ai_classifications AS
+      SELECT * FROM source.merchant_ai_classifications WHERE 0;
     CREATE INDEX group_accounts_group_id_idx ON group_accounts(group_id);
     CREATE INDEX group_accounts_account_id_idx ON group_accounts(account_id);
     CREATE INDEX holdings_account_id_idx ON holdings(account_id);

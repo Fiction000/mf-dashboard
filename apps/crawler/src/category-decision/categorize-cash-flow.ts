@@ -3,7 +3,6 @@ import type { Db } from "@mf-dashboard/db";
 import { findExistingTransactionMfIds } from "@mf-dashboard/db/repository/transactions";
 import type { CashFlowItem, CashFlowSummary } from "@mf-dashboard/db/types";
 import type { Page } from "playwright";
-import { getCsrfToken } from "../hooks/helpers.js";
 import { info, warn } from "../logger.js";
 import { scrapeCategoryCandidates } from "../scrapers/category-candidates.js";
 import { applyCategoryDecisions } from "./apply.js";
@@ -11,7 +10,6 @@ import { CategoryDecisionEngine, selectTransactionsForCategorization } from "./e
 import type {
   CategoryDecisionUsage,
   NormalizedCategoryDecisionConfig,
-  ResolvedCategoryDecision,
   TransactionForCategorization,
 } from "./types.js";
 
@@ -53,37 +51,6 @@ async function findCategorizationTargets(
   return toCategorizationTargets(cashFlow.items, existingMfIds);
 }
 
-function applyDecisionsToCashFlow(
-  cashFlow: CashFlowSummary,
-  decisions: ResolvedCategoryDecision[],
-): CashFlowSummary {
-  if (decisions.length === 0) return cashFlow;
-
-  const decisionsByMfId = new Map(
-    decisions.map((item) => [
-      item.transaction.mfId,
-      {
-        category: item.candidate.largeCategoryName,
-        subCategory: item.candidate.middleCategoryName,
-      },
-    ]),
-  );
-
-  return {
-    ...cashFlow,
-    items: cashFlow.items.map((item) => {
-      const decision = decisionsByMfId.get(item.mfId);
-      if (!decision) return item;
-
-      return {
-        ...item,
-        category: decision.category,
-        subCategory: decision.subCategory,
-      };
-    }),
-  };
-}
-
 export async function categorizeCashFlowMonth(options: {
   page: Page;
   db: Db;
@@ -120,23 +87,17 @@ export async function categorizeCashFlowMonth(options: {
       return cashFlow;
     }
 
-    const csrfToken = await getCsrfToken(page);
-    if (!csrfToken) {
-      warn("Skipped category update because CSRF token was not found.");
-      return cashFlow;
-    }
-
-    const { appliedCount, appliedDecisions } = await applyCategoryDecisions({
-      page,
-      csrfToken,
+    // Remote MF write-back (`PUT /cf/update`) is hard-disabled.
+    // Raw MF-scraped categories are preserved on `transactions`; local classification tables
+    // handle effective category resolution without mutating MF production.
+    const { appliedCount } = await applyCategoryDecisions({
       decisions,
+      warn,
     });
-    if (appliedCount === 0) {
-      return cashFlow;
-    }
-
-    info(`Applied category decisions: ${appliedCount}/${decisions.length} for ${cashFlow.month}`);
-    return applyDecisionsToCashFlow(cashFlow, appliedDecisions);
+    info(
+      `Skipped remote MF category write-back (${appliedCount}/${decisions.length} applied remotely) for ${cashFlow.month}; preserving raw scraped cash flow.`,
+    );
+    return cashFlow;
   } catch {
     warn(
       `Category decision failed for ${cashFlow.month}; saving scraped cash flow (code: CATEGORY_DECISION_PIPELINE_FAILED).`,

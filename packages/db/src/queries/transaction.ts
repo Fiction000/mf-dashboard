@@ -1,5 +1,9 @@
 import { desc, eq, and, gte, sql, inArray, or } from "drizzle-orm";
 import { getDb, type Db, schema } from "../index";
+import {
+  loadCategoryResolutionContext,
+  resolveEffectiveCategory,
+} from "../shared/effective-category";
 import { resolveGroupId, getAccountIdsForGroup } from "../shared/group-filter";
 import { transformTransferToIncome } from "../shared/transfer";
 
@@ -18,7 +22,7 @@ export async function getTransactions(
   const accountIds = await getAccountIdsForGroup(db, groupId);
   if (accountIds.length === 0) return [];
 
-  let query = db
+  const query = db
     .select({
       id: schema.transactions.id,
       mfId: schema.transactions.mfId,
@@ -49,12 +53,22 @@ export async function getTransactions(
     )
     .orderBy(desc(schema.transactions.date));
 
-  if (options?.limit) {
-    const results = await query.limit(options.limit).all();
-    return results.map((t) => transformTransferToIncome(t, accountIds));
-  }
-  const results = await query.all();
-  return results.map((t) => transformTransferToIncome(t, accountIds));
+  const [results, categoryContext] = await Promise.all([
+    options?.limit ? query.limit(options.limit).all() : query.all(),
+    loadCategoryResolutionContext(db),
+  ]);
+
+  return results.map((t) => {
+    const resolved = resolveEffectiveCategory(t, categoryContext);
+    return transformTransferToIncome(
+      {
+        ...t,
+        category: resolved.category,
+        subCategory: resolved.subCategory,
+      },
+      accountIds,
+    );
+  });
 }
 
 export async function getTransactionsByMonth(
@@ -71,35 +85,48 @@ export async function getTransactionsByMonth(
   const accountIds = await getAccountIdsForGroup(db, groupId);
   if (accountIds.length === 0) return [];
 
-  const results = await db
-    .select({
-      id: schema.transactions.id,
-      mfId: schema.transactions.mfId,
-      date: schema.transactions.date,
-      category: schema.transactions.category,
-      subCategory: schema.transactions.subCategory,
-      description: schema.transactions.description,
-      amount: schema.transactions.amount,
-      type: schema.transactions.type,
-      isTransfer: schema.transactions.isTransfer,
-      isExcludedFromCalculation: schema.transactions.isExcludedFromCalculation,
-      accountId: schema.transactions.accountId,
-      accountName: schema.accounts.name,
-      transferTargetAccountId: schema.transactions.transferTargetAccountId,
-    })
-    .from(schema.transactions)
-    .leftJoin(schema.accounts, eq(schema.accounts.id, schema.transactions.accountId))
-    .where(
-      and(
-        gte(schema.transactions.date, startDate),
-        sql`${schema.transactions.date} <= ${endDate}`,
-        inArray(schema.transactions.accountId, accountIds),
-      ),
-    )
-    .orderBy(desc(schema.transactions.date))
-    .all();
+  const [results, categoryContext] = await Promise.all([
+    db
+      .select({
+        id: schema.transactions.id,
+        mfId: schema.transactions.mfId,
+        date: schema.transactions.date,
+        category: schema.transactions.category,
+        subCategory: schema.transactions.subCategory,
+        description: schema.transactions.description,
+        amount: schema.transactions.amount,
+        type: schema.transactions.type,
+        isTransfer: schema.transactions.isTransfer,
+        isExcludedFromCalculation: schema.transactions.isExcludedFromCalculation,
+        accountId: schema.transactions.accountId,
+        accountName: schema.accounts.name,
+        transferTargetAccountId: schema.transactions.transferTargetAccountId,
+      })
+      .from(schema.transactions)
+      .leftJoin(schema.accounts, eq(schema.accounts.id, schema.transactions.accountId))
+      .where(
+        and(
+          gte(schema.transactions.date, startDate),
+          sql`${schema.transactions.date} <= ${endDate}`,
+          inArray(schema.transactions.accountId, accountIds),
+        ),
+      )
+      .orderBy(desc(schema.transactions.date))
+      .all(),
+    loadCategoryResolutionContext(db),
+  ]);
 
-  return results.map((t) => transformTransferToIncome(t, accountIds));
+  return results.map((t) => {
+    const resolved = resolveEffectiveCategory(t, categoryContext);
+    return transformTransferToIncome(
+      {
+        ...t,
+        category: resolved.category,
+        subCategory: resolved.subCategory,
+      },
+      accountIds,
+    );
+  });
 }
 
 export async function getTransactionsByAccountId(
@@ -113,24 +140,36 @@ export async function getTransactionsByAccountId(
   const accountIds = await getAccountIdsForGroup(db, groupId);
   if (accountIds.length === 0 || !accountIds.includes(accountId)) return [];
 
-  return await db
-    .select({
-      id: schema.transactions.id,
-      mfId: schema.transactions.mfId,
-      date: schema.transactions.date,
-      category: schema.transactions.category,
-      subCategory: schema.transactions.subCategory,
-      description: schema.transactions.description,
-      amount: schema.transactions.amount,
-      type: schema.transactions.type,
-      isTransfer: schema.transactions.isTransfer,
-      isExcludedFromCalculation: schema.transactions.isExcludedFromCalculation,
-      accountId: schema.transactions.accountId,
-      accountName: schema.accounts.name,
-    })
-    .from(schema.transactions)
-    .leftJoin(schema.accounts, eq(schema.accounts.id, schema.transactions.accountId))
-    .where(eq(schema.transactions.accountId, accountId))
-    .orderBy(desc(schema.transactions.date))
-    .all();
+  const [results, categoryContext] = await Promise.all([
+    db
+      .select({
+        id: schema.transactions.id,
+        mfId: schema.transactions.mfId,
+        date: schema.transactions.date,
+        category: schema.transactions.category,
+        subCategory: schema.transactions.subCategory,
+        description: schema.transactions.description,
+        amount: schema.transactions.amount,
+        type: schema.transactions.type,
+        isTransfer: schema.transactions.isTransfer,
+        isExcludedFromCalculation: schema.transactions.isExcludedFromCalculation,
+        accountId: schema.transactions.accountId,
+        accountName: schema.accounts.name,
+      })
+      .from(schema.transactions)
+      .leftJoin(schema.accounts, eq(schema.accounts.id, schema.transactions.accountId))
+      .where(eq(schema.transactions.accountId, accountId))
+      .orderBy(desc(schema.transactions.date))
+      .all(),
+    loadCategoryResolutionContext(db),
+  ]);
+
+  return results.map((t) => {
+    const resolved = resolveEffectiveCategory(t, categoryContext);
+    return {
+      ...t,
+      category: resolved.category,
+      subCategory: resolved.subCategory,
+    };
+  });
 }

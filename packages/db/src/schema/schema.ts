@@ -202,6 +202,73 @@ export const transactions = sqliteTable(
   ],
 );
 
+// ローカル取引単位カテゴリ上書き（re-crawl で transactions が置換されても mf_id で生存）
+export const transactionCategoryOverrides = sqliteTable("transaction_category_overrides", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  mfId: text("mf_id").notNull().unique(),
+  category: text("category").notNull(),
+  subCategory: text("sub_category").notNull(),
+  note: text("note"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+// ローカル加盟店決定論的ルール辞書
+export const merchantCategoryRules = sqliteTable(
+  "merchant_category_rules",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    matchType: text("match_type", {
+      enum: ["exact_normalized", "regex", "paypal_merchant"],
+    }).notNull(),
+    pattern: text("pattern").notNull(),
+    txType: text("tx_type", { enum: ["expense", "income", "any"] })
+      .notNull()
+      .default("any"),
+    category: text("category").notNull(),
+    subCategory: text("sub_category").notNull(),
+    priority: integer("priority").notNull().default(0),
+    enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+    source: text("source").notNull(),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    index("merchant_category_rules_enabled_priority_idx").on(table.enabled, table.priority),
+    index("merchant_category_rules_match_type_pattern_idx").on(table.matchType, table.pattern),
+  ],
+);
+
+// ローカル加盟店AI分類キャッシュ（normalized_merchant + tx_type 単位で永続化）
+export const merchantAiClassifications = sqliteTable(
+  "merchant_ai_classifications",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    normalizedMerchant: text("normalized_merchant").notNull(),
+    txType: text("tx_type", { enum: ["expense", "income"] }).notNull(),
+    category: text("category"),
+    subCategory: text("sub_category"),
+    status: text("status", {
+      enum: ["applied", "needs_review", "abstained", "opaque", "error"],
+    }).notNull(),
+    confidence: real("confidence"),
+    probabilitiesJson: text("probabilities_json"),
+    isOpaque: integer("is_opaque", { mode: "boolean" }).notNull().default(false),
+    model: text("model").notNull(),
+    promptVersion: text("prompt_version").notNull(),
+    classifiedAt: text("classified_at").notNull(),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("merchant_ai_classifications_merchant_type_idx").on(
+      table.normalizedMerchant,
+      table.txType,
+    ),
+    index("merchant_ai_classifications_status_idx").on(table.status),
+  ],
+);
+
 export const cashFlowPeriods = sqliteTable(
   "cash_flow_periods",
   {
