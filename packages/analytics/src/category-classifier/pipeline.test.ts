@@ -109,4 +109,59 @@ describe("classifyUniqueMerchants pipeline", () => {
       "[REDACTED: 振込]",
     ]);
   });
+
+  test("keeps local Tier 1 ATM/direct-debit rules working while blocking unknown ATM/transfer variants with 0 Gemini calls", async () => {
+    const fetchSpy = vi.fn<FetchLike>();
+
+    const summary = await classifyUniqueMerchants({
+      transactions: [
+        {
+          description: "ATM セブン銀行",
+          type: "expense",
+          category: "現金・カード",
+          subCategory: "ATM引き出し",
+        },
+        {
+          description: "ATM イーネット",
+          type: "expense",
+          category: "現金・カード",
+          subCategory: "ATM引き出し",
+        },
+        {
+          description: "口座振替 PayPay",
+          type: "expense",
+          category: "現金・カード",
+          subCategory: "電子マネー",
+        },
+        {
+          description: "口座振替 セゾン",
+          type: "expense",
+          category: "現金・カード",
+          subCategory: "カード引き落とし",
+        },
+        { description: "ATM引出", type: "expense", category: "未分類", subCategory: "未分類" },
+        {
+          description: "口座振替-ユーザーA",
+          type: "expense",
+          category: "未分類",
+          subCategory: "未分類",
+        },
+        {
+          description: "他行振込 ユーザーA",
+          type: "expense",
+          category: "未分類",
+          subCategory: "未分類",
+        },
+      ],
+      apiKey: "test-key",
+      paidTierConfirmed: true,
+      fetchImpl: fetchSpy,
+    });
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(summary.apiCalls).toBe(0);
+    expect(summary.piiSentToGeminiCount).toBe(0);
+    expect(summary.tierCounts.tier1_rule).toBe(4);
+    expect(summary.tierCounts.tier0_pii_blocked).toBe(3);
+  });
 });

@@ -82,9 +82,12 @@ describe("applyCategoryDecisions (MF write-back blockade)", () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  test("apply.ts ソースコードが updateTransactionCategory をインポートしていない", () => {
-    const source = readFileSync(new URL("./apply.ts", import.meta.url), "utf8");
-    expect(source).not.toContain("updateTransactionCategory");
-    expect(source).not.toContain("hooks/helpers");
+  test("apply.ts および hooks/helpers.ts に /cf/update 書き戻しコードが存在しない", () => {
+    const applySource = readFileSync(new URL("./apply.ts", import.meta.url), "utf8");
+    const helpersSource = readFileSync(new URL("../hooks/helpers.ts", import.meta.url), "utf8");
+    expect(applySource).not.toContain("updateTransactionCategory");
+    expect(applySource).not.toContain("hooks/helpers");
+    expect(helpersSource).not.toContain("updateTransactionCategory");
+    expect(helpersSource).not.toContain("/cf/update");
   });
 });

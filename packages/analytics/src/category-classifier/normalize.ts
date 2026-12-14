@@ -8,15 +8,14 @@ import {
 export { extractPaypalMerchant, normalizeMerchant, normalizeMerchantKey, type NormalizedMerchant };
 
 const PII_TRANSFER_PATTERNS: readonly RegExp[] = [
-  /^振込/,
-  /^フリコミ/,
-  /^ふりこみ/,
-  /^ct\s+/,
-  /^ことら送金/,
-  /^コトラ送金/,
+  /振込/,
+  /フリコミ/,
+  /ふりこみ/,
+  /^ct[\s-]/,
+  /ことら|コトラ/,
   /送金/,
-  /^口座振替(?:\s|$)/,
-  /^atm(?:\s|$)/,
+  /^口座振替/,
+  /^atm/,
   /^カ-ド引(?:き)?落(?:とし)?/,
   /^クレジット引(?:き)?落(?:とし)?/,
   /^自振(?:\s|$)/,
@@ -96,10 +95,10 @@ export function redactPiiDescription(description: string | null | undefined): st
   const { normalized } = normalizeMerchant(description);
   if (!normalized) return "";
 
-  if (/^振込返却分/.test(normalized)) return "[REDACTED: 振込返却分]";
-  if (/^振込|^フリコミ|^ふりこみ/.test(normalized)) return "[REDACTED: 振込]";
-  if (/^ct\s+/.test(normalized)) return "[REDACTED: CT]";
-  if (/^ことら送金|^コトラ送金/.test(normalized)) return "[REDACTED: ことら送金]";
+  if (/振込返却分/.test(normalized)) return "[REDACTED: 振込返却分]";
+  if (/振込|フリコミ|ふりこみ/.test(normalized)) return "[REDACTED: 振込]";
+  if (/^ct[\s-]/.test(normalized)) return "[REDACTED: CT]";
+  if (/ことら|コトラ/.test(normalized)) return "[REDACTED: ことら送金]";
   if (/送金/.test(normalized)) return "[REDACTED: 送金]";
   if (/^口座振替/.test(normalized)) {
     // Preserve non-PII generic service labels if clearly a known card/wallet, else redact

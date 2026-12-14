@@ -37,7 +37,7 @@ describe("classifyMerchantWithGeminiDecisions", () => {
     }
   });
 
-  test("PII guard at adapter boundary rejects personal transfers with 0 outbound calls", async () => {
+  test("PII guard at adapter boundary rejects personal transfers and prefix variants with 0 outbound calls", async () => {
     const fetchSpy = vi.fn<FetchLike>();
 
     for (const piiInput of [
@@ -47,6 +47,19 @@ describe("classifyMerchantWithGeminiDecisions", () => {
       "ことら送金 ユーザーC",
       "口座振替 DF ユーザーA",
       "ATM セブン銀行",
+      "ＡＴＭ振込 ユーザーA",
+      "他行振込 ユーザーA",
+      "ネット振込 ユーザーA",
+      "インターネット振込 ユーザーA",
+      "モバイル振込 ユーザーA",
+      "電信振込 ユーザーA",
+      "給与振込 ユーザーA",
+      "(振込) ユーザーA",
+      "ct-ユーザーA",
+      "コトラ ユーザーA",
+      "ことら ユーザーA",
+      "口座振替-ユーザーA",
+      "ATM引出",
     ]) {
       await expect(
         classifyMerchantWithGeminiDecisions({

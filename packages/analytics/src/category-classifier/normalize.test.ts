@@ -34,20 +34,64 @@ describe("Tier 0 merchant normalization & safety guards", () => {
     expect(extractPaypalMerchant("ＰａｙＰａｌ　Ｗａｌｌｅｔ")).toBeNull();
   });
 
-  test("detects local-only PII transfers and ATM/card transfer strings", () => {
-    expect(isLocalOnlyPiiTransfer("振込*ユーザーA")).toBe(true);
-    expect(isLocalOnlyPiiTransfer("振込返却分*ユーザーB")).toBe(true);
-    expect(isLocalOnlyPiiTransfer("振込サービス テスト")).toBe(true);
-    expect(isLocalOnlyPiiTransfer("CT ユーザーA")).toBe(true);
-    expect(isLocalOnlyPiiTransfer("ＣＴ　ユーザーＢ")).toBe(true);
-    expect(isLocalOnlyPiiTransfer("ことら送金 ユーザーC")).toBe(true);
-    expect(isLocalOnlyPiiTransfer("口座振替 DF サービス")).toBe(true);
-    expect(isLocalOnlyPiiTransfer("ATM セブン銀行")).toBe(true);
-    expect(isLocalOnlyPiiTransfer("Account 1234-5678-9012")).toBe(true);
+  test("detects local-only PII transfers and ATM/card transfer strings including prefix variants", () => {
+    const piiInputs = [
+      "振込*ユーザーA",
+      "振込返却分*ユーザーB",
+      "振込サービス テスト",
+      "CT ユーザーA",
+      "ＣＴ　ユーザーＢ",
+      "ことら送金 ユーザーC",
+      "口座振替 DF サービス",
+      "ATM セブン銀行",
+      "Account 1234-5678-9012",
+      // 13 prefix/delimiter variants from security audit
+      "ＡＴＭ振込 ユーザーA",
+      "他行振込 ユーザーA",
+      "ネット振込 ユーザーA",
+      "インターネット振込 ユーザーA",
+      "モバイル振込 ユーザーA",
+      "電信振込 ユーザーA",
+      "給与振込 ユーザーA",
+      "(振込) ユーザーA",
+      "ct-ユーザーA",
+      "コトラ ユーザーA",
+      "ことら ユーザーA",
+      "口座振替-ユーザーA",
+      "ATM引出",
+    ];
 
-    expect(isLocalOnlyPiiTransfer("セブン-イレブン")).toBe(false);
-    expect(isLocalOnlyPiiTransfer("DEEPL* SUB")).toBe(false);
-    expect(isLocalOnlyPiiTransfer("ＰＡＹＰＡＬ　＊ＰＲＯＴＯＮ")).toBe(false);
+    for (const input of piiInputs) {
+      expect({ input, blocked: isLocalOnlyPiiTransfer(input) }).toEqual({
+        input,
+        blocked: true,
+      });
+    }
+
+    const nonPiiMerchants = [
+      "セブン-イレブン",
+      "DEEPL* SUB",
+      "ＰＡＹＰＡＬ　＊ＰＲＯＴＯＮ",
+      "コンビニ",
+      "スーパー",
+      "カフェ",
+      "ホテル",
+      "病院",
+      "スターバックス",
+      "イオン東北スーパーマーケット",
+      "トモズ ドラッグストア",
+      "ホテル大観荘",
+      "仙台みらい内科",
+      "cat cafe",
+      "contact lens shop",
+    ];
+
+    for (const merchant of nonPiiMerchants) {
+      expect({ merchant, blocked: isLocalOnlyPiiTransfer(merchant) }).toEqual({
+        merchant,
+        blocked: false,
+      });
+    }
   });
 
   test("detects known opaque merchants", () => {
@@ -67,9 +111,13 @@ describe("Tier 0 merchant normalization & safety guards", () => {
 
   test("redacts PII transfer descriptions cleanly", () => {
     expect(redactPiiDescription("振込*ユーザーA")).toBe("[REDACTED: 振込]");
+    expect(redactPiiDescription("他行振込 ユーザーA")).toBe("[REDACTED: 振込]");
     expect(redactPiiDescription("振込返却分*ユーザーB")).toBe("[REDACTED: 振込返却分]");
     expect(redactPiiDescription("CT ユーザーA")).toBe("[REDACTED: CT]");
+    expect(redactPiiDescription("ct-ユーザーA")).toBe("[REDACTED: CT]");
     expect(redactPiiDescription("ことら送金 ユーザーC")).toBe("[REDACTED: ことら送金]");
+    expect(redactPiiDescription("コトラ ユーザーA")).toBe("[REDACTED: ことら送金]");
     expect(redactPiiDescription("口座振替 DF ユーザーA")).toBe("[REDACTED: 口座振替]");
+    expect(redactPiiDescription("口座振替-ユーザーA")).toBe("[REDACTED: 口座振替]");
   });
 });
