@@ -1,0 +1,88 @@
+import {
+  resolveCategoryReviewMerchantRule,
+  resolveCategoryReviewTransaction,
+} from "@mf-dashboard/db/queries/category-review";
+import { normalizeMerchantKey } from "@mf-dashboard/db/shared/merchant-normalization";
+import { revalidatePath } from "next/cache";
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { isSameOriginRequest } from "../../../../lib/request-security";
+
+const resolveTransactionSchema = z.object({
+  mode: z.literal("transaction"),
+  mfId: z.string().trim().min(1).max(128),
+  category: z.string().trim().min(1).max(64),
+  subCategory: z.string().trim().min(1).max(64),
+  note: z.string().trim().max(500).optional(),
+});
+
+const resolveMerchantRuleSchema = z.object({
+  mode: z.literal("merchant_rule"),
+  normalizedMerchant: z.string().trim().min(1).max(256),
+  txType: z.enum(["expense", "income"]),
+  category: z.string().trim().min(1).max(64),
+  subCategory: z.string().trim().min(1).max(64),
+});
+
+const resolveRequestSchema = z.discriminatedUnion("mode", [
+  resolveTransactionSchema,
+  resolveMerchantRuleSchema,
+]);
+
+function validateMutationRequest(request: Request): NextResponse | null {
+  if (!isSameOriginRequest(request)) {
+    return NextResponse.json({ error: "invalid origin" }, { status: 403 });
+  }
+
+  const contentType = request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
+  if (contentType !== "application/json") {
+    return NextResponse.json({ error: "application/json required" }, { status: 415 });
+  }
+
+  return null;
+}
+
+export async function POST(request: Request) {
+  if (process.env.VERCEL === "1") {
+    return NextResponse.json({ error: "not available in demo" }, { status: 403 });
+  }
+
+  const invalidMutation = validateMutationRequest(request);
+  if (invalidMutation) return invalidMutation;
+
+  const rawBody = await request.json().catch(() => null);
+  const parsed = resolveRequestSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: "invalid request", issues: parsed.error.issues },
+      { status: 400 },
+    );
+  }
+
+  const data = parsed.data;
+
+  if (data.mode === "transaction") {
+    const override = await resolveCategoryReviewTransaction({
+      mfId: data.mfId,
+      category: data.category,
+      subCategory: data.subCategory,
+      note: data.note,
+    });
+    revalidatePath("/", "layout");
+    return NextResponse.json({ mode: "transaction", override }, { status: 200 });
+  }
+
+  const normalizedKey = normalizeMerchantKey(data.normalizedMerchant);
+  if (!normalizedKey) {
+    return NextResponse.json({ error: "invalid normalizedMerchant" }, { status: 400 });
+  }
+
+  const rule = await resolveCategoryReviewMerchantRule({
+    normalizedMerchant: normalizedKey,
+    txType: data.txType,
+    category: data.category,
+    subCategory: data.subCategory,
+  });
+  revalidatePath("/", "layout");
+  return NextResponse.json({ mode: "merchant_rule", rule }, { status: 200 });
+}

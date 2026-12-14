@@ -14,6 +14,7 @@
     "./category-classifier/rules": "./src/category-classifier/rules.ts",
     "./category-classifier/gemini-decisions": "./src/category-classifier/gemini-decisions.ts",
     "./category-classifier/pipeline": "./src/category-classifier/pipeline.ts",
+    "./category-classifier/apply": "./src/category-classifier/apply.ts",
     "./insights/analysis-tools": "./src/insights/analysis-tools.ts",
     "./insights/tools": "./src/insights/tools.ts",
     "./bank-balance-forecast": "./src/bank-balance-forecast.ts",

@@ -32,3 +32,12 @@ export const CFActive: Story = {
     nextjs: { appDirectory: true, navigation: { pathname: "/cf" } },
   },
 };
+
+export const WithReviewQueueBadge: Story = {
+  args: {
+    reviewQueueCount: 14,
+  },
+  parameters: {
+    nextjs: { appDirectory: true, navigation: { pathname: "/categories/review" } },
+  },
+};

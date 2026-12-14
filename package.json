@@ -9,6 +9,7 @@
     "dev:prod": "pnpm --parallel --filter @mf-dashboard/web --filter @mf-dashboard/crawler run dev:prod",
     "build": "turbo build",
     "build:demo": "turbo build:demo",
+    "classify:apply": "tsx scripts/classify-apply.ts",
     "generate:demo-insights": "pnpm --filter @mf-dashboard/analytics generate:demo-insights",
     "db:clean": "rm -f data/moneyforward.db data/moneyforward.db-wal data/moneyforward.db-shm",
     "db:dev": "pnpm --filter @mf-dashboard/crawler dev:scrape",

@@ -1,0 +1,162 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const resolveTransactionMock = vi.fn<(input: unknown) => Promise<unknown>>();
+const resolveMerchantRuleMock = vi.fn<(input: unknown) => Promise<unknown>>();
+const revalidatePathMock = vi.fn<(path: string, type?: "layout" | "page") => void>();
+
+vi.mock("@mf-dashboard/db/queries/category-review", () => ({
+  resolveCategoryReviewTransaction: resolveTransactionMock,
+  resolveCategoryReviewMerchantRule: resolveMerchantRuleMock,
+}));
+vi.mock("next/cache", () => ({ revalidatePath: revalidatePathMock }));
+
+const { POST } = await import("./route");
+
+function postResolve(body: unknown, headers: HeadersInit = {}) {
+  const requestHeaders = new Headers({
+    "content-type": "application/json",
+    origin: "http://localhost",
+  });
+  new Headers(headers).forEach((value, key) => requestHeaders.set(key, value));
+
+  return new Request("http://localhost/api/categories/resolve", {
+    method: "POST",
+    headers: requestHeaders,
+    body: typeof body === "string" ? body : JSON.stringify(body),
+  });
+}
+
+beforeEach(() => {
+  vi.unstubAllEnvs();
+  vi.clearAllMocks();
+});
+
+describe("POST /api/categories/resolve", () => {
+  it("upserts a per-transaction override in transaction mode (including opaque merchants) and revalidates", async () => {
+    resolveTransactionMock.mockResolvedValue({
+      id: 1,
+      mfId: "tx-amazon-1",
+      category: "教養・教育",
+      subCategory: "書籍",
+      note: "technical book",
+    });
+
+    const response = await POST(
+      postResolve({
+        mode: "transaction",
+        mfId: "tx-amazon-1",
+        category: "教養・教育",
+        subCategory: "書籍",
+        note: "technical book",
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(resolveTransactionMock).toHaveBeenCalledWith({
+      mfId: "tx-amazon-1",
+      category: "教養・教育",
+      subCategory: "書籍",
+      note: "technical book",
+    });
+    expect(resolveMerchantRuleMock).not.toHaveBeenCalled();
+    expect(revalidatePathMock).toHaveBeenCalledWith("/", "layout");
+  });
+
+  it("upserts a high-priority user merchant rule in merchant_rule mode and revalidates", async () => {
+    resolveMerchantRuleMock.mockResolvedValue({
+      id: 10,
+      matchType: "exact_normalized",
+      pattern: "review cafe",
+      txType: "expense",
+      category: "食費",
+      subCategory: "カフェ",
+      priority: 1000,
+      enabled: true,
+      source: "user",
+    });
+
+    const response = await POST(
+      postResolve({
+        mode: "merchant_rule",
+        normalizedMerchant: "Review Cafe/iD",
+        txType: "expense",
+        category: "食費",
+        subCategory: "カフェ",
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(resolveMerchantRuleMock).toHaveBeenCalledWith({
+      normalizedMerchant: "review cafe",
+      txType: "expense",
+      category: "食費",
+      subCategory: "カフェ",
+    });
+    expect(resolveTransactionMock).not.toHaveBeenCalled();
+    expect(revalidatePathMock).toHaveBeenCalledWith("/", "layout");
+  });
+
+  it.each([
+    [{ mode: "unknown" }, "unknown mode"],
+    [{ mode: "transaction", mfId: "", category: "食費", subCategory: "外食" }, "empty mfId"],
+    [{ mode: "transaction", mfId: "tx-1", category: "  ", subCategory: "外食" }, "blank category"],
+    [
+      {
+        mode: "merchant_rule",
+        normalizedMerchant: "cafe",
+        txType: "transfer",
+        category: "食費",
+        subCategory: "カフェ",
+      },
+      "invalid txType",
+    ],
+    [
+      {
+        mode: "merchant_rule",
+        normalizedMerchant: "iD/",
+        txType: "expense",
+        category: "食費",
+        subCategory: "カフェ",
+      },
+      "empty merchant after normalization",
+    ],
+    ["{not-json", "malformed JSON"],
+  ])("returns 400 for invalid body (%s)", async (body, _label) => {
+    const response = await POST(postResolve(body));
+    expect(response.status).toBe(400);
+    expect(resolveTransactionMock).not.toHaveBeenCalled();
+    expect(resolveMerchantRuleMock).not.toHaveBeenCalled();
+    expect(revalidatePathMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-origin requests with 403", async () => {
+    const response = await POST(
+      postResolve(
+        { mode: "transaction", mfId: "tx-1", category: "食費", subCategory: "カフェ" },
+        { origin: "https://attacker.example" },
+      ),
+    );
+    expect(response.status).toBe(403);
+    expect(resolveTransactionMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects non-JSON content-type with 415", async () => {
+    const response = await POST(
+      postResolve(
+        { mode: "transaction", mfId: "tx-1", category: "食費", subCategory: "カフェ" },
+        { "content-type": "text/plain" },
+      ),
+    );
+    expect(response.status).toBe(415);
+    expect(resolveTransactionMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects writes in hosted demo mode (VERCEL=1) with 403", async () => {
+    vi.stubEnv("VERCEL", "1");
+    const response = await POST(
+      postResolve({ mode: "transaction", mfId: "tx-1", category: "食費", subCategory: "カフェ" }),
+    );
+    expect(response.status).toBe(403);
+    expect(resolveTransactionMock).not.toHaveBeenCalled();
+  });
+});

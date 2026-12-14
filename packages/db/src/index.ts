@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { createClient, type Client } from "@libsql/client";
 import type { LibSQLDatabase } from "drizzle-orm/libsql";
 import { drizzle } from "drizzle-orm/libsql";
@@ -34,11 +35,24 @@ export type Db = LibSQLDatabase<typeof schema>;
 export type DbTransaction = Parameters<Parameters<Db["transaction"]>[0]>[0];
 export type DbExecutor = Db | DbTransaction;
 
+export async function migrateDb(db: Db) {
+  await migrate(db, { migrationsFolder: join(import.meta.dirname, "../drizzle") });
+}
+
+export function openDbAtPath(dbPath: string): { db: Db; close: () => void } {
+  const client = createClient({ url: pathToFileURL(dbPath).href });
+  const db = drizzle(client, { schema });
+  return {
+    db,
+    close: () => client.close(),
+  };
+}
+
 export async function initDb() {
   const db = getDb();
 
   // Apply migrations
-  await migrate(db, { migrationsFolder: join(import.meta.dirname, "../drizzle") });
+  await migrateDb(db);
 
   return db;
 }
