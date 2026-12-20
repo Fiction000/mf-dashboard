@@ -101,11 +101,15 @@ function commitments(
   const lastDay = end.getUTCDate();
   const monthEnd = end.toISOString().slice(0, 10);
   const inWindow = (date: string) => date >= today && date >= start + "-25" && date <= monthEnd;
+  const declaredNames = new Set(
+    budget.debits.filter((d) => d.date.startsWith(start)).map((d) => d.name),
+  );
   const due = budget.debits.filter((row) => inWindow(row.date));
   const balances = [...budget.balances];
   for (const item of loans?.items ?? []) {
     if (!balances.some((b) => b.name === item.name))
       balances.push({ name: item.name, amount: item.balance, as_of: loans!.reported_on });
+    if (declaredNames.has(item.name)) continue;
     const date = start + "-" + String(Math.min(item.due_day, lastDay)).padStart(2, "0");
     if (inWindow(date) && !due.some((d) => d.name === item.name))
       due.push({ date, amount: item.minimum_payment, name: item.name });
@@ -149,7 +153,11 @@ function commitments(
   const bills = statements?.filter((s) => inWindow(s.due)) ?? [];
   for (const date of new Set(bills.map((s) => s.due))) {
     const known = bills.filter((s) => s.due === date && s.payment !== null);
-    if (known.length && !due.some((d) => d.name === "PayPay" && d.date === date))
+    if (
+      known.length &&
+      !declaredNames.has("PayPay") &&
+      !due.some((d) => d.name === "PayPay" && d.date === date)
+    )
       due.push({
         date,
         name: "PayPay",
@@ -224,10 +232,14 @@ export function summarize({
   const override = monthlyReport(report, month);
   const useReport =
     override &&
+    override.as_of_date <= today &&
     (!coverage || override.as_of_date >= coverage) &&
     (actual === null || override.reported_amount >= actual);
   const paySpent = useReport ? override.reported_amount : actual;
   const observed = pay.filter((s) => s.method === "installment" || s.method === "revolving").length;
+  const missingTerms = active.some(
+    (s) => s.date.startsWith(month) && s.method === "installment" && !s.terms.trim(),
+  );
   const declared = budget.additions.find((a) => a.month === month)?.count;
   const bank = budget.bank_account ? status(budget.bank_account) : undefined;
   const updated = bank?.updated?.replace(/^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)$/, "$1+09:00");
@@ -284,7 +296,7 @@ export function summarize({
       partial: !pay.length,
       // Both sources describe the same month-to-date additions.
       additions: Math.max(observed, declared ?? 0),
-      confirmed: !!pay.length && declared !== undefined,
+      confirmed: !!pay.length && declared !== undefined && !missingTerms,
     },
     clusters,
     visits: budget.clusters.visits,

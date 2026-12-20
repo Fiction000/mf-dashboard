@@ -231,7 +231,9 @@ it.each([
       statements: [{ ...statement, due: "2025-01-26" }],
     });
     expect(result.commitments.total).toBe(total);
-    if (total === null) expect(result.commitments.due).toEqual([]);
+    expect(result.commitments.due.map((row) => row.name)).toEqual(
+      total === null ? [] : ["A", "PayPay"],
+    );
   },
 );
 
