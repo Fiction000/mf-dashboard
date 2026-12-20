@@ -336,3 +336,21 @@ test.describe("App flows", () => {
     expect(lcpWarnings).toEqual([]);
   });
 });
+
+test("keeps the review queue reachable after resizing to 375px", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/");
+  await expect(page.getByRole("link", { name: /要確認キュー/ })).toBeVisible();
+  await page.setViewportSize({ width: 375, height: 812 });
+  const nav = page.getByRole("navigation", { name: "よく使うページ" });
+  await nav.getByRole("link", { name: /要確認/ }).click();
+  await expectHeading(page, "要確認キュー");
+  await expect(page.getByRole("tab", { name: /未分類・保留/ })).toBeInViewport();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+    ),
+  ).toBe(true);
+  await nav.getByRole("link", { name: "今月の家計" }).click();
+  await expectHeading(page, "ダッシュボード");
+});

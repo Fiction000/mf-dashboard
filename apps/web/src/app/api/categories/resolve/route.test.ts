@@ -160,3 +160,29 @@ describe("POST /api/categories/resolve", () => {
     expect(resolveTransactionMock).not.toHaveBeenCalled();
   });
 });
+
+it("accepts the public HTTPS origin over a loopback hop and ignores forged forwarding headers", async () => {
+  vi.stubEnv("MONEY_PUBLIC_HOST", "budget.example.com");
+  const payload = {
+    mode: "transaction",
+    mfId: "tx-local",
+    category: "食費",
+    subCategory: "カフェ",
+  };
+  const headers = { host: "budget.example.com", origin: "https://budget.example.com" };
+  expect((await POST(postResolve(payload, headers))).status).toBe(200);
+  expect(
+    (
+      await POST(
+        postResolve(payload, {
+          ...headers,
+          origin: "https://other.example.com",
+          "x-forwarded-host": "other.example.com",
+          "x-forwarded-proto": "https",
+        }),
+      )
+    ).status,
+  ).toBe(403);
+  expect(resolveTransactionMock).toHaveBeenCalledTimes(1);
+  vi.unstubAllEnvs();
+});

@@ -6,17 +6,24 @@ import { DailyChangeCard } from "../components/info/daily-change-card";
 import { MonthlyBalanceCard } from "../components/info/monthly-balance-card";
 import { MonthlyIncomeExpenseChart } from "../components/info/monthly-income-expense-chart";
 import { PageLayout } from "../components/layout/page-layout";
+import { waitForRuntimeData } from "../lib/runtime-rendering";
+import { MoneyDashboard } from "./money-dashboard";
 
 export const metadata: Metadata = {
   title: "ダッシュボード",
 };
 
 export async function DashboardContent({ groupId }: { groupId?: string }) {
+  await waitForRuntimeData();
   const showDailyChange = await hasInvestmentHoldings(groupId);
 
   return (
     <PageLayout title="ダッシュボード">
-      <div className="grid gap-4 grid-cols-1 lg:grid-cols-3">
+      {!groupId && <MoneyDashboard />}
+      <div
+        id="overview"
+        className="scroll-mt-28 lg:scroll-mt-20 grid gap-4 grid-cols-1 lg:grid-cols-3"
+      >
         <AssetBreakdownChart className="lg:col-span-2" groupId={groupId} />
         <MonthlyBalanceCard groupId={groupId} />
       </div>

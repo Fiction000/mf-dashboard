@@ -1,0 +1,129 @@
+import { z } from "zod";
+
+const yen = z.number().int().nonnegative();
+const words = z.array(z.string().trim().min(1)).min(1);
+const date = z.iso.date();
+export const budgetSchema = z.object({
+  schema_version: z.literal(1),
+  family: z.object({
+    account: z.number().int().positive(),
+    cap: yen,
+    buffer: yen,
+    special_threshold: yen,
+    special_tags: words,
+    large_purchase_tags: words,
+  }),
+  personal: z.object({
+    account: z.number().int().positive(),
+    cap: yen,
+    insurance: yen,
+    keywords: words,
+  }),
+  paypay_cap: yen,
+  clusters: z.object({
+    digital: yen,
+    amazon: yen.optional(),
+    convenience: yen,
+    visits: yen,
+    apple: yen.optional(),
+    grocery: yen.optional(),
+  }),
+  bank_account: z.number().int().positive().optional(),
+  balances: z.array(z.object({ name: z.string(), amount: yen, as_of: date })).default([]),
+  debits: z.array(z.object({ name: z.string(), amount: yen, date })).default([]),
+  additions: z
+    .array(z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/), count: yen }))
+    .default([]),
+});
+export type Budget = z.infer<typeof budgetSchema>;
+
+export function markdownBudget(text: string) {
+  const section = text.split(/^## 確定済みの月予算.*$/m)[1]?.split(/^## /m)[0];
+  if (!section) return null;
+  const rows = section
+    .replaceAll("*", "")
+    .replaceAll(",", "")
+    .split("\n")
+    .map((line) => line.split("|").map((cell) => cell.trim()));
+  const row = (label: string) => rows.find((cells) => cells[1]?.includes(label)) ?? [];
+  const number = (value: string | undefined, pattern = /(\d+)円/) =>
+    Number(value?.match(pattern)?.[1]);
+  const family = row("家族カード");
+  const personal = row("メルカード");
+  const convenience = row("コンビニ");
+  const threshold = number(family[3], /(\d+)万円超/);
+  const result = budgetSchema.safeParse({
+    schema_version: 1,
+    family: {
+      account: number(family[1], /口座(\d+)/),
+      cap: number(family[2]),
+      buffer: number(family[3], /バッファ[^\d]*(\d+)円/),
+      special_threshold: threshold * 10000 + 1,
+      special_tags: ["特別費", "特別な支出"],
+      large_purchase_tags: ["旅行", "家電"],
+    },
+    personal: {
+      account: number(personal[1], /口座(\d+)/),
+      cap: number(personal[2]),
+      insurance: number(personal[3], /保険[^\d]*(\d+)円/),
+      keywords: ["保険"],
+    },
+    paypay_cap: number(row("PayPay")[2]),
+    clusters: {
+      digital: number(row("AI・SaaS")[2]),
+      convenience: number(convenience[2]),
+      visits: number(convenience[2], /(\d+)回/),
+    },
+  });
+  return result.success ? result.data : null;
+}
+
+const overrideSchema = z.object({
+  schema_version: z.literal(1),
+  month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
+  reported_amount: z.number().nonnegative(),
+  reported_at: z.iso.datetime({ offset: true }),
+  as_of_date: date,
+  source: z.literal("heimdal_user_report"),
+  note: z.string(),
+});
+export function monthlyReport(input: unknown, month: string) {
+  const parsed = overrideSchema.safeParse(input);
+  return parsed.success && parsed.data.month === month && parsed.data.as_of_date.startsWith(month)
+    ? parsed.data
+    : null;
+}
+
+export const loansSchema = z.object({
+  reported_on: date,
+  items: z.array(
+    z.object({
+      name: z.string(),
+      balance: yen,
+      minimum_payment: yen,
+      due_day: z.number().int().min(1).max(31),
+    }),
+  ),
+  paypay_balances: z
+    .object({
+      reported_on: date,
+      items: z.array(z.object({ name: z.string(), balance: yen, kind: z.string() })),
+    })
+    .optional(),
+});
+
+export const subscriptionsSchema = z.object({
+  items: z.array(
+    z.object({
+      service: z.string(),
+      status_group: z.string(),
+      decision: z.string().nullish(),
+      action: z.string().nullish(),
+      next_renewal: z.string().nullish(),
+      nearest_due: z.string().nullish(),
+      access_until: z.string().nullish(),
+      price_evidence: z.string().nullish(),
+      payment_sources: z.array(z.string()).nullish(),
+    }),
+  ),
+});
