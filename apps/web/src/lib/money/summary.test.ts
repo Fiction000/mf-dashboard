@@ -202,3 +202,123 @@ it("prefers declared balances and scheduled amounts to old estimates", () => {
     balances: [{ name: "A", amount: 99 }],
   });
 });
+
+it.each([
+  ["2025-01-10", 321, 5000, undefined],
+  ["2025-01-10", 5100, 5000, undefined],
+  [date, 321, 5000, undefined],
+  [date, 5000, 5000, date],
+  [date, 5100, 5100, date],
+  ["2025-01-21", 321, 5000, undefined],
+  ["2025-01-21", 5100, 5100, "2025-01-21"],
+] as const)(
+  "compares report as of %s for %i with actual purchases",
+  (as_of_date, reported_amount, spent, reported) => {
+    const result = summarize({
+      ...input,
+      now: new Date("2025-01-21T12:00:00+09:00"),
+      statements: [
+        { ...statement, amount: 3000 },
+        { ...statement, date: "2025-01-09", amount: 2000 },
+      ],
+      report: { ...report, as_of_date, reported_amount },
+    });
+    expect(result.pay).toMatchObject({
+      spent,
+      balance: budget.paypay_cap - spent,
+      reported,
+      coverage: date,
+    });
+  },
+);
+
+it.each([
+  [1, 2],
+  [3, 3],
+])("does not count %i declared additions twice", (count, expected) => {
+  const result = summarize({
+    ...input,
+    statements: [
+      { ...statement, method: "revolving" },
+      { ...statement, method: "installment", terms: "1/3" },
+    ],
+    budget: { ...budget, additions: [{ month: "2025-01", count }] },
+  });
+  expect(result.pay.additions).toBe(expected);
+});
+
+it("aggregates PayPay balances by type or original name before applying declared totals", () => {
+  const loans = {
+    reported_on: date,
+    items: [],
+    paypay_balances: {
+      reported_on: date,
+      items: [
+        { kind: "revolving", name: "A", balance: 12 },
+        { kind: "revolving", name: "B", balance: 21 },
+        { kind: "installment", name: "C", balance: 34 },
+        { kind: "installment", name: "D", balance: 43 },
+        { kind: "other", name: "E", balance: 56 },
+        { kind: "other", name: "E", balance: 65 },
+        { kind: "other", name: "F", balance: 78 },
+      ],
+    },
+  };
+  const totals = [
+    { name: "PayPayリボ", amount: 33, as_of: date },
+    { name: "PayPay分割", amount: 77, as_of: date },
+    { name: "E", amount: 121, as_of: date },
+    { name: "F", amount: 78, as_of: date },
+  ];
+  expect(summarize({ ...input, loans }).commitments.balances).toEqual(totals);
+  const declared = { name: "PayPayリボ", amount: 98, as_of: "2025-01-21" };
+  expect(
+    summarize({ ...input, loans, budget: { ...budget, balances: [declared] } }).commitments
+      .balances,
+  ).toEqual([declared, ...totals.slice(1)]);
+});
+
+it("includes debits from the 25th through month end across sources and skips past dates", () => {
+  const snapshot = {
+    ...input,
+    budget: {
+      ...budget,
+      debits: ["2025-01-24", "2025-01-25", "2025-01-29", "2025-02-25"].map((date) => ({
+        date,
+        name: date,
+        amount: 11,
+      })),
+    },
+    statements: [{ ...statement, due: "2025-01-30", payment: 22 }],
+    loans: {
+      reported_on: date,
+      items: [{ name: "A", balance: 99, minimum_payment: 33, due_day: 31 }],
+    },
+  };
+  expect(summarize(snapshot).commitments).toMatchObject({ date: "2025-01-25", total: 77 });
+  expect(
+    summarize({ ...snapshot, now: new Date("2025-01-29T00:00:00+09:00") }).commitments,
+  ).toMatchObject({ date: "2025-01-29", total: 66 });
+  expect(
+    summarize({ ...snapshot, now: new Date("2025-01-31T23:59:59+09:00") }).commitments,
+  ).toMatchObject({ date: "2025-01-31", total: 33, days: 0 });
+});
+
+it.each([
+  ["2024-02-20", 29],
+  ["2025-02-20", 28],
+  ["2025-04-20", 30],
+] as const)("excludes nonexistent payment dates in the month of %s", (today, last) => {
+  const items = [last, last + 1].map((due_day) => ({
+    name: String(due_day),
+    balance: 99,
+    minimum_payment: due_day,
+    due_day,
+  }));
+  const result = summarize({
+    ...input,
+    now: new Date(today),
+    loans: { reported_on: today, items },
+  });
+  expect(result.commitments.total).toBe(last);
+});

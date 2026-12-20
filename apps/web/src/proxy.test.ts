@@ -136,3 +136,25 @@ it("requires an exact public HTTPS origin for mutations over a local HTTP hop", 
     ),
   ).toBe(403);
 });
+
+it.each([
+  ["localhost:3000", "cf-ray", ""],
+  ["127.0.0.1", "cf-connecting-ip", ""],
+  ["localhost", "x-forwarded-host", undefined],
+  ["127.0.0.1:3000", assertion, undefined],
+] as const)(
+  "fails closed for forwarded %s with %s and no audience",
+  async (loopback, header, audience) => {
+    vi.stubEnv("MONEY_ACCESS_AUD", audience);
+    expect(await status(undefined, { host: loopback, [header]: "value" })).toBe(401);
+    expect(await status(undefined, { host: loopback })).toBe(200);
+  },
+);
+
+it("protects forwarded requests with only an audience but permits unconfigured development", async () => {
+  vi.stubEnv("MONEY_PUBLIC_HOST", undefined);
+  const headers = { host: "localhost", "cf-ray": "value" };
+  expect(await status(undefined, headers)).toBe(401);
+  vi.stubEnv("MONEY_ACCESS_AUD", undefined);
+  expect(await status(undefined, headers)).toBe(200);
+});
