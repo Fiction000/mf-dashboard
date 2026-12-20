@@ -103,25 +103,31 @@ export function readMoney() {
     (db) =>
       db
         .prepare(`
-    SELECT r.use_cancel_date date,r.merchant_raw merchant,r.payment_class method,r.payment_class_raw terms,
-    r.usage_amount_yen amount,r.current_payment_yen payment,r.due_date due,r.future_balance_yen future
+    SELECT COALESCE(r.use_cancel_date, '') date, COALESCE(r.merchant_raw, '') merchant,
+    COALESCE(r.payment_class, '') method, COALESCE(r.payment_class_raw, '') terms,
+    r.usage_amount_yen amount, r.current_payment_yen payment,
+    COALESCE(r.due_date, '') due, r.future_balance_yen future
     FROM statement_rows r JOIN sources s ON s.id=r.source_id WHERE s.state='active'`)
         .all() as Statement[],
   );
   const register =
     subscriptionsSchema.safeParse(json(env.SUBSCRIPTIONS_REGISTER_PATH)).data ?? null;
   const loans = loansSchema.safeParse(json(env.LOANS_JSON_PATH)).data ?? null;
-  const summary = summarize({
-    ...mf,
-    budget,
-    statements,
-    register,
-    loans,
-    report: json(env.PAYPAY_MIDMONTH_OVERRIDE_PATH),
-    now: new Date(),
-  });
-  return {
-    ...summary,
-    budgetFallback: !structured && !!env.BUDGET_JSON_PATH && existsSync(env.BUDGET_JSON_PATH),
-  };
+  try {
+    const summary = summarize({
+      ...mf,
+      budget,
+      statements,
+      register,
+      loans,
+      report: json(env.PAYPAY_MIDMONTH_OVERRIDE_PATH),
+      now: new Date(),
+    });
+    return {
+      ...summary,
+      budgetFallback: !structured && !!env.BUDGET_JSON_PATH && existsSync(env.BUDGET_JSON_PATH),
+    };
+  } catch {
+    return null;
+  }
 }

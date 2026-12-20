@@ -12,8 +12,11 @@ export function FamilyBudget({
   remainingDays: number;
 }) {
   const [half, setHalf] = useState(false);
-  const share = (amount: number | null) =>
-    half && amount !== null ? Math.ceil(amount / 2) : amount;
+  const share = (amount: number | null, round = Math.ceil) => {
+    if (amount === null) return null;
+    const value = half ? round(amount / 2) : amount;
+    return value === 0 ? 0 : value;
+  };
   const daily =
     family.balance === null ? null : Math.max(0, Math.floor(family.balance / remainingDays));
   return (
@@ -25,7 +28,7 @@ export function FamilyBudget({
         </span>
       </div>
       <div className="inline-flex rounded-lg bg-muted p-1 text-sm">
-        {["全額", "ひとり分（半額切り上げ）"].map((label, index) => (
+        {["全額", "ひとり分（半額）"].map((label, index) => (
           <button
             key={label}
             type="button"
@@ -37,16 +40,21 @@ export function FamilyBudget({
           </button>
         ))}
       </div>
+      {half && (
+        <p className="text-xs text-muted-foreground">
+          半額にしたときの端数は、支出と月上限では切り上げ、残額と1日上限では切り捨てます。
+        </p>
+      )}
       <div aria-live="polite" className="flex flex-wrap justify-between gap-2">
         <div>
           <p className="text-sm">実質残額</p>
           <strong className="text-3xl tracking-tight">
-            <Balance amount={share(family.balance)} />
+            <Balance amount={share(family.balance, Math.floor)} />
           </strong>
         </div>
         <div className="text-right">
           <p className="text-xs">今日〜月末の1日上限</p>
-          <strong className="text-2xl">{yen(share(daily))}</strong>
+          <strong className="text-2xl">{yen(share(daily, Math.floor))}</strong>
         </div>
       </div>
       {family.ordinary !== null && (
