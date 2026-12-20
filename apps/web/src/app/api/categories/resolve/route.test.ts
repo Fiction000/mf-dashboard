@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const resolveTransactionMock = vi.fn<(input: unknown) => Promise<unknown>>();
 const resolveMerchantRuleMock = vi.fn<(input: unknown) => Promise<unknown>>();
@@ -27,8 +27,10 @@ function postResolve(body: unknown, headers: HeadersInit = {}) {
 }
 
 beforeEach(() => {
-  vi.unstubAllEnvs();
   vi.clearAllMocks();
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
 });
 
 describe("POST /api/categories/resolve", () => {
@@ -184,5 +186,4 @@ it("accepts the public HTTPS origin over a loopback hop and ignores forged forwa
     ).status,
   ).toBe(403);
   expect(resolveTransactionMock).toHaveBeenCalledTimes(1);
-  vi.unstubAllEnvs();
 });

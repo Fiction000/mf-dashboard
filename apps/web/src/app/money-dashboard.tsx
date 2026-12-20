@@ -43,6 +43,14 @@ export function MoneyDashboard() {
           MF エラー {errors}口座・未取得 {missing}口座
         </span>
       </div>
+      {data.budgetFallback && (
+        <p
+          role="alert"
+          className="rounded-md bg-warning p-3 text-sm font-medium text-warning-foreground"
+        >
+          budget.json を読み込めなかったため、Budget.md の予算を表示しています。
+        </p>
+      )}
       <div className="grid rounded-xl border bg-card shadow-sm lg:grid-cols-[1.15fr_1fr]">
         <FamilyBudget family={data.family} remainingDays={data.remainingDays} />
         <section className="grid content-center gap-3 border-t p-4 lg:border-t-0 lg:border-l lg:p-6">
@@ -95,7 +103,7 @@ export function MoneyDashboard() {
             まであと{commitments.days}日
           </strong>
           <span>
-            28日までの引き落とし予定額 <b className="text-lg">{yen(commitments.total)}</b>
+            月末までの引き落とし予定額 <b className="text-lg">{yen(commitments.total)}</b>
           </span>
         </div>
         <p className="text-xs text-muted-foreground">

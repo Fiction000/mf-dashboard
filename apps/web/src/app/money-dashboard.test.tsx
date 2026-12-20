@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MoneyDashboard } from "./money-dashboard";
 
-vi.mock("@mf-dashboard/db/db-path", () => ({ getDbPath: vi.fn() }));
+vi.mock("@mf-dashboard/db/db-path", () => ({ getDbPath: vi.fn<typeof getDbPath>() }));
 vi.mock("node:sqlite", () => ({
   DatabaseSync: class {
     prepare() {

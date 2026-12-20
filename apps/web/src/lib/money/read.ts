@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { getDbPath } from "@mf-dashboard/db/db-path";
 import {
@@ -8,10 +8,12 @@ import {
 import { budgetSchema, loansSchema, markdownBudget, subscriptionsSchema } from "./config";
 import { summarize, type Statement, type Status, type Transaction } from "./summary";
 
-function read<T>(path: string | undefined, load: (path: string) => T) {
-  if (!path) return null;
+type DataPath = string | undefined | (() => string);
+
+function read<T>(source: DataPath, load: (path: string) => T) {
   try {
-    return load(path);
+    const path = typeof source === "function" ? source() : source;
+    return path ? load(path) : null;
   } catch {
     return null;
   }
@@ -19,7 +21,7 @@ function read<T>(path: string | undefined, load: (path: string) => T) {
 function json(path: string | undefined): unknown {
   return read(path, (p) => JSON.parse(readFileSync(p, "utf8")));
 }
-function database<T>(path: string | undefined, query: (db: DatabaseSync) => T) {
+function database<T>(path: DataPath, query: (db: DatabaseSync) => T) {
   return read(path, (p) => {
     const db = new DatabaseSync(p, { readOnly: true });
     try {
@@ -91,11 +93,11 @@ export function readMoney() {
     !(env.BUDGET_JSON_PATH || env.BUDGET_MD_PATH || env.PAYPAY_DB_PATH || env.MONEY_PUBLIC_HOST)
   )
     return undefined;
+  const structured = budgetSchema.safeParse(json(env.BUDGET_JSON_PATH)).data;
   const budget =
-    budgetSchema.safeParse(json(env.BUDGET_JSON_PATH)).data ??
-    read(env.BUDGET_MD_PATH, (p) => markdownBudget(readFileSync(p, "utf8")));
+    structured ?? read(env.BUDGET_MD_PATH, (p) => markdownBudget(readFileSync(p, "utf8")));
   if (!budget) return null;
-  const mf = database(getDbPath(), moneyForward);
+  const mf = database(getDbPath, moneyForward);
   if (!mf) return null;
   const statements = database(
     env.PAYPAY_DB_PATH,
@@ -110,7 +112,7 @@ export function readMoney() {
   const register =
     subscriptionsSchema.safeParse(json(env.SUBSCRIPTIONS_REGISTER_PATH)).data ?? null;
   const loans = loansSchema.safeParse(json(env.LOANS_JSON_PATH)).data ?? null;
-  return summarize({
+  const summary = summarize({
     ...mf,
     budget,
     statements,
@@ -119,4 +121,8 @@ export function readMoney() {
     report: json(env.PAYPAY_MIDMONTH_OVERRIDE_PATH),
     now: new Date(),
   });
+  return {
+    ...summary,
+    budgetFallback: !structured && !!env.BUDGET_JSON_PATH && existsSync(env.BUDGET_JSON_PATH),
+  };
 }

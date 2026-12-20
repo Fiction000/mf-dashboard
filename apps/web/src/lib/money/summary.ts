@@ -104,12 +104,10 @@ function commitments(
   loans: Loans | null,
   statements: Statement[] | null,
 ) {
-  const [year, month, day] = today.split("-").map(Number);
-  const start = new Date(Date.UTC(year, month - 1 + (day > 28 ? 1 : 0), 1))
-    .toISOString()
-    .slice(0, 7);
-  const inWindow = (date: string) =>
-    date >= today && date >= start + "-25" && date <= start + "-28";
+  const [year, month] = today.split("-").map(Number);
+  const start = today.slice(0, 7);
+  const monthEnd = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+  const inWindow = (date: string) => date >= today && date >= start + "-25" && date <= monthEnd;
   const due = budget.debits.filter((row) => inWindow(row.date));
   const balances = [...budget.balances];
   for (const item of loans?.items ?? []) {
@@ -120,10 +118,21 @@ function commitments(
       due.push({ date, amount: item.minimum_payment, name: item.name });
   }
   const paypay = loans?.paypay_balances;
-  for (const item of paypay?.items ?? []) {
-    const name = item.kind === "revolving" ? "PayPayリボ" : "PayPay分割";
-    if (!balances.some((b) => b.name === name))
-      balances.push({ name, amount: item.balance, as_of: paypay!.reported_on });
+  if (paypay) {
+    const totals = new Map<string, number>();
+    for (const item of paypay.items) {
+      const name =
+        item.kind === "revolving"
+          ? "PayPayリボ"
+          : item.kind === "installment"
+            ? "PayPay分割"
+            : item.name;
+      totals.set(name, (totals.get(name) ?? 0) + item.balance);
+    }
+    for (const [name, amount] of totals) {
+      if (!balances.some((b) => b.name === name))
+        balances.push({ name, amount, as_of: paypay.reported_on });
+    }
   }
   const latestDue = statements
     ?.map((r) => r.due)
@@ -212,17 +221,19 @@ export function summarize({
   const ordinary = available(family.account, household) ? sum(household) - sum(special) : null;
   const balance = ordinary === null ? null : family.cap - ordinary - family.buffer;
   const spent = available(personal.account, individual) ? sum(individual) : null;
-  const purchases = (statements ?? []).filter(
-    (s) =>
-      s.date <= today &&
-      (s.method !== "installment" || /(?:^|\D)1\s*\//.test(s.terms.normalize("NFKC"))),
+  const active = (statements ?? []).filter((s) => s.date <= today);
+  const purchases = active.filter(
+    (s) => s.method !== "installment" || /(?:^|\D)1\s*\//.test(s.terms.normalize("NFKC")),
   );
   const pay = purchases.filter((s) => s.date.startsWith(month));
-  const coverage = latest(purchases);
+  const coverage = latest(active);
+  const actual = pay.length ? sum(pay.filter((s) => s.method === "one_time")) : null;
   const override = monthlyReport(report, month);
-  const paySpent =
-    override?.reported_amount ??
-    (pay.length ? sum(pay.filter((s) => s.method === "one_time")) : null);
+  const useReport =
+    override &&
+    (!coverage || override.as_of_date >= coverage) &&
+    (actual === null || override.reported_amount >= actual);
+  const paySpent = useReport ? override.reported_amount : actual;
   const observed = pay.filter((s) => s.method === "installment" || s.method === "revolving").length;
   const declared = budget.additions.find((a) => a.month === month)?.count;
   const bank = budget.bank_account ? status(budget.bank_account) : undefined;
@@ -251,7 +262,7 @@ export function summarize({
         .length,
     urgent,
     bankDate: updated?.slice(0, 10),
-    payWeek: day >= 20 && day <= 28,
+    payWeek: day >= 20,
     family: {
       cap: family.cap,
       buffer: family.buffer,
@@ -272,11 +283,12 @@ export function summarize({
       cap: budget.paypay_cap,
       spent: paySpent,
       balance: paySpent === null ? null : budget.paypay_cap - paySpent,
-      reported: override?.as_of_date,
+      reported: useReport ? override.as_of_date : undefined,
       coverage,
       lag: coverage ? days(coverage, today) : null,
       partial: !pay.length,
-      additions: observed + (declared ?? 0),
+      // Both sources describe the same month-to-date additions.
+      additions: Math.max(observed, declared ?? 0),
       confirmed: !!pay.length && declared !== undefined,
     },
     clusters,

@@ -46,7 +46,10 @@ export async function proxy(request: NextRequest) {
     return new NextResponse(null, { status: 421 });
   }
   const forwarded = forwardedHeaders.some((name) => request.headers.has(name));
-  if ((external || (process.env.MONEY_ACCESS_AUD && forwarded)) && !(await isOwner(request))) {
+  if (
+    (external || (forwarded && Boolean(publicHost || process.env.MONEY_ACCESS_AUD))) &&
+    !(await isOwner(request))
+  ) {
     return new NextResponse(null, { status: 401 });
   }
   if (
