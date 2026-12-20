@@ -2,22 +2,15 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { getDbPath } from "@mf-dashboard/db/db-path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as money from "../lib/money/read";
+import * as summary from "../lib/money/summary";
 import { MoneyDashboard } from "./money-dashboard";
 
 vi.mock("@mf-dashboard/db/db-path", () => ({ getDbPath: vi.fn<typeof getDbPath>() }));
-vi.mock("node:sqlite", () => ({
-  DatabaseSync: class {
-    prepare() {
-      return { all: () => [] };
-    }
-    close() {}
-  },
-}));
-
 let dir: string;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "money-dashboard-"));
@@ -40,7 +33,21 @@ beforeEach(() => {
 | 横断 AI・SaaS | 3,333円 |
 | コンビニ目標 | 月4回・555円以下 |`,
   );
-  vi.mocked(getDbPath).mockReturnValue(join(dir, "demo.db"));
+  const path = join(dir, "demo.db");
+  vi.mocked(getDbPath).mockReturnValue(path);
+  const fixture = new DatabaseSync(path);
+  try {
+    fixture.exec(`
+      CREATE TABLE accounts(id, is_active);
+      CREATE TABLE account_statuses(account_id, status, last_updated);
+      CREATE TABLE transaction_category_overrides(mf_id, category, sub_category, note);
+      CREATE TABLE merchant_category_rules(id, match_type, pattern, tx_type, category, sub_category, priority, enabled);
+      CREATE TABLE merchant_ai_classifications(normalized_merchant, tx_type, category, sub_category, status, is_opaque);
+      CREATE TABLE transactions(date, account_id, type, amount, mf_id, description, category, sub_category, is_transfer, is_excluded_from_calculation);
+    `);
+  } finally {
+    fixture.close();
+  }
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -83,4 +90,35 @@ it("shows an unknown update time without claiming that 48 hours have elapsed", (
   const html = renderToStaticMarkup(<MoneyDashboard />);
   expect(html).toContain("最終更新日時を確認できません");
   expect(html).not.toContain("48時間");
+});
+
+it("reads active PayPay rows with nullable text without losing known purchases", () => {
+  const path = join(dir, "statement.db");
+  vi.stubEnv("PAYPAY_DB_PATH", path);
+  const fixture = new DatabaseSync(path);
+  try {
+    fixture.exec(`
+      CREATE TABLE sources(id, state);
+      CREATE TABLE statement_rows(source_id, use_cancel_date, merchant_raw, payment_class, payment_class_raw, usage_amount_yen, current_payment_yen, due_date, future_balance_yen);
+      INSERT INTO sources VALUES (1, 'active'), (2, 'archived');
+      INSERT INTO statement_rows VALUES
+        (1, date('now','+9 hours'), NULL, 'one_time', NULL, 117, NULL, NULL, NULL),
+        (1, date('now','+9 hours'), 'Amazon', 'one_time', NULL, 31, NULL, NULL, NULL),
+        (1, date('now','+9 hours'), NULL, 'installment', NULL, 91, NULL, NULL, NULL),
+        (1, NULL, NULL, NULL, NULL, 55, NULL, NULL, NULL),
+        (2, date('now','+9 hours'), 'Amazon', 'one_time', NULL, 999, NULL, NULL, NULL);
+    `);
+  } finally {
+    fixture.close();
+  }
+  const data = money.readMoney();
+  expect(data?.pay).toMatchObject({ spent: 148, additions: 0 });
+  expect(data?.clusters.find((c) => c.key === "amazon")).toMatchObject({ amount: 31, count: 1 });
+});
+
+it("shows the unavailable warning if summarization fails", () => {
+  vi.spyOn(summary, "summarize").mockImplementationOnce(() => {
+    throw new Error("unavailable");
+  });
+  expect(renderToStaticMarkup(<MoneyDashboard />)).toContain("残額は未確認です");
 });

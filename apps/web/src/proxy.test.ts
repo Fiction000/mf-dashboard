@@ -103,16 +103,38 @@ it("caches the JWKS and refreshes for a rotated key", async () => {
   expect(fetchKeys).toHaveBeenCalledTimes(2);
 });
 
-it("enforces public auth and host allowlist before routing", async () => {
-  expect(await status()).toBe(401);
-  expect(await status(await sign(), { host: "other.example.com" })).toBe(421);
-  expect(await status(undefined, { host: "localhost:3000" })).toBe(200);
-  expect(await status(undefined, { host: "127.0.0.1" })).toBe(200);
-  vi.stubEnv("MONEY_ACCESS_AUD", "");
-  expect(await status()).toBe(401);
-  vi.stubEnv("MONEY_PUBLIC_HOST", "");
-  expect(await status()).toBe(200);
+const loopback = "127.0.0.1:4332";
+it.each([host, loopback, "127.0.0.1", "localhost:3000", "LOCALHOST", "[::1]:3000", "[::1]"])(
+  "requires a verified owner even without forwarding headers on %s",
+  async (target) => {
+    expect(await status(undefined, { host: target })).toBe(401);
+    expect(await status(await sign(), { host: target })).toBe(200);
+    expect(
+      await status(undefined, { host: target, cookie: "CF_Authorization=" + (await sign()) }),
+    ).toBe(200);
+  },
+);
+
+it.each([
+  "other.example.com",
+  "localhost.example.com",
+  "127.0.0.10",
+  "[::2]",
+  "localhost:invalid",
+  "",
+])("rejects foreign or malformed host %s before authentication", async (target) => {
+  expect(await status(undefined, { host: target })).toBe(421);
+  expect(await status(await sign(), { host: target })).toBe(421);
 });
+
+it("rejects a signed token when the audience setting is empty", async () => {
+  vi.stubEnv("MONEY_ACCESS_AUD", "");
+  expect(await status(await sign())).toBe(401);
+  expect(
+    await status(undefined, { host: loopback, cookie: "CF_Authorization=" + (await sign()) }),
+  ).toBe(401);
+});
+
 it.each(["cf-connecting-ip", "cf-ray", assertion, "x-forwarded-host"])(
   "requires auth for loopback with %s",
   async (header) => {
@@ -147,19 +169,18 @@ it.each([
   async (loopback, header, audience) => {
     vi.stubEnv("MONEY_ACCESS_AUD", audience);
     expect(await status(undefined, { host: loopback, [header]: "value" })).toBe(401);
-    expect(await status(undefined, { host: loopback })).toBe(200);
+    expect(await status(undefined, { host: loopback })).toBe(401);
   },
 );
 
-const loopback = "127.0.0.1:4332";
 it.each([
   [loopback, loopback],
   ["LOCALHOST:4332", " localhost:4332 "],
   ["localhost", "LOCALHOST  , 127.0.0.1"],
 ])(
-  "allows a local Host %s copied into x-forwarded-host %s by Next.js",
+  "still requires auth when Next.js copies Host %s into x-forwarded-host %s",
   async (local, forwarded) => {
-    expect(await status(undefined, { host: local, "x-forwarded-host": forwarded })).toBe(200);
+    expect(await status(undefined, { host: local, "x-forwarded-host": forwarded })).toBe(401);
   },
 );
 
@@ -190,16 +211,26 @@ const settings = {
   MONEY_ACCESS_TEAM: "team.example.com",
   MONEY_ACCESS_EMAIL: owner,
 };
-it.each(Object.entries(settings))("fails closed with only %s configured", async (name, value) => {
+function clearAccessSettings() {
   for (const key of Object.keys(settings)) vi.stubEnv(key, undefined);
-  const headers = { host: loopback, "cf-ray": "1" };
-  expect(await status(undefined, headers)).toBe(200);
-  vi.stubEnv(name, value);
-  expect(await status(undefined, headers)).toBe(401);
-  expect(await status(undefined, { host: loopback, "x-forwarded-host": loopback })).toBe(200);
+}
+
+it("permits local development only with Access disabled", async () => {
+  clearAccessSettings();
+  expect(await status(undefined, { host: "localhost:3000" })).toBe(200);
+  expect(await status(undefined, { host: loopback, "cf-ray": "1" })).toBe(200);
 });
 
-it("requires auth for a copied non-loopback host when only Access is configured", async () => {
-  vi.stubEnv("MONEY_PUBLIC_HOST", undefined);
-  expect(await status(undefined, { host, "x-forwarded-host": host })).toBe(401);
+it.each(Object.entries(settings))("fails closed with only %s configured", async (name, value) => {
+  clearAccessSettings();
+  vi.stubEnv(name, value);
+  expect(await status(undefined, { host: loopback })).toBe(401);
+  expect(await status(undefined, { host: loopback, "cf-ray": "1" })).toBe(401);
+  expect(await status(undefined, { host: loopback, "x-forwarded-host": loopback })).toBe(401);
+  expect(await status(undefined, { host: "other.example.com" })).toBe(421);
+});
+
+it("keeps authentication enabled in demo mode when Access is configured", async () => {
+  vi.stubEnv("DEMO_MODE", "true");
+  expect(await status(undefined, { host: loopback })).toBe(401);
 });
