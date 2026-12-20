@@ -212,6 +212,42 @@ it("prefers declared balances and scheduled amounts to old estimates", () => {
 });
 
 it.each([
+  ["2025-01-25", null],
+  ["2024-12-25", 157],
+] as const)(
+  "only this month's declarations suppress later loan and PayPay estimates (%s)",
+  (paid, total) => {
+    const result = summarize({
+      ...input,
+      now: new Date("2025-01-26T00:00:00+09:00"),
+      budget: {
+        ...budget,
+        debits: ["A", "PayPay"].map((name) => ({ name, amount: 32, date: paid })),
+      },
+      loans: {
+        reported_on: date,
+        items: [{ name: "A", balance: 345, minimum_payment: 34, due_day: 26 }],
+      },
+      statements: [{ ...statement, due: "2025-01-26" }],
+    });
+    expect(result.commitments.total).toBe(total);
+    if (total === null) expect(result.commitments.due).toEqual([]);
+  },
+);
+
+it.each([
+  [date, false],
+  ["2024-12-31", true],
+] as const)("checks for missing installment terms in the current month (%s)", (used, confirmed) => {
+  const result = summarize({
+    ...input,
+    budget: { ...budget, additions: [{ month: "2025-01", count: 0 }] },
+    statements: [statement, { ...statement, date: used, method: "installment", terms: "" }],
+  });
+  expect(result.pay).toMatchObject({ additions: 0, confirmed });
+});
+
+it.each([
   ["2025-01-10", 321, 5000, undefined],
   ["2025-01-10", 5100, 5000, undefined],
   [date, 321, 5000, undefined],
@@ -219,6 +255,7 @@ it.each([
   [date, 5100, 5100, date],
   ["2025-01-21", 321, 5000, undefined],
   ["2025-01-21", 5100, 5100, "2025-01-21"],
+  ["2025-01-22", 5100, 5000, undefined],
 ] as const)(
   "compares report as of %s for %i with actual purchases",
   (as_of_date, reported_amount, spent, reported) => {
