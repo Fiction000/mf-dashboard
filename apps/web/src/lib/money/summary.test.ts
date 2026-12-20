@@ -160,6 +160,15 @@ it("warns only after 48 hours, interpreting offsetless MF timestamps in JST", ()
     errors: 1,
   });
 });
+it.each([null, "", "invalid"])("warns on a bank error with unknown last update %s", (updated) => {
+  const bank = { id: 83, status: "error", updated };
+  expect(summarize({ ...input, statuses: [bank] })).toMatchObject({
+    urgent: true,
+    bankDate: undefined,
+  });
+  expect(summarize({ ...input, statuses: [{ ...bank, status: "ok" }] }).urgent).toBe(false);
+});
+
 it("includes days 0 to 30 and unresolved items, with urgency through day 7", () => {
   const base = { service: "Service", status_group: "契約中" };
   const rows = renewals(
@@ -308,8 +317,8 @@ it.each([
   ["2024-02-20", 29],
   ["2025-02-20", 28],
   ["2025-04-20", 30],
-] as const)("excludes nonexistent payment dates in the month of %s", (today, last) => {
-  const items = [last, last + 1].map((due_day) => ({
+] as const)("moves payments beyond the end of the month to its last day for %s", (today, last) => {
+  const items = [last, 31].map((due_day) => ({
     name: String(due_day),
     balance: 99,
     minimum_payment: due_day,
@@ -320,5 +329,13 @@ it.each([
     now: new Date(today),
     loans: { reported_on: today, items },
   });
-  expect(result.commitments.total).toBe(last);
+  const date = today.slice(0, 8) + last;
+  expect(result.commitments).toMatchObject({
+    date,
+    total: last + 31,
+    due: [
+      { date, amount: last },
+      { date, amount: 31 },
+    ],
+  });
 });

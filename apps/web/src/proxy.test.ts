@@ -151,10 +151,56 @@ it.each([
   },
 );
 
-it("protects forwarded requests with only an audience but permits unconfigured development", async () => {
-  vi.stubEnv("MONEY_PUBLIC_HOST", undefined);
-  const headers = { host: "localhost", "cf-ray": "value" };
-  expect(await status(undefined, headers)).toBe(401);
-  vi.stubEnv("MONEY_ACCESS_AUD", undefined);
+const loopback = "127.0.0.1:4332";
+it.each([
+  [loopback, loopback],
+  ["LOCALHOST:4332", " localhost:4332 "],
+  ["localhost", "LOCALHOST  , 127.0.0.1"],
+])(
+  "allows a local Host %s copied into x-forwarded-host %s by Next.js",
+  async (local, forwarded) => {
+    expect(await status(undefined, { host: local, "x-forwarded-host": forwarded })).toBe(200);
+  },
+);
+
+it.each([aud, ""])("rejects forwarded loopback traffic with audience '%s'", async (audience) => {
+  vi.stubEnv("MONEY_ACCESS_AUD", audience);
+  for (const value of [
+    host,
+    "other.example",
+    "localhost:4332",
+    "127.0.0.1:4333",
+    loopback + ", other.example",
+    "other.example, " + loopback,
+    loopback + ",",
+    "",
+  ]) {
+    expect(await status(undefined, { host: loopback, "x-forwarded-host": value }), value).toBe(401);
+  }
+  for (const header of ["cf-ray", "cf-connecting-ip", assertion]) {
+    expect(
+      await status(undefined, { host: loopback, "x-forwarded-host": loopback, [header]: "1" }),
+      header,
+    ).toBe(401);
+  }
+});
+
+const settings = {
+  MONEY_PUBLIC_HOST: host,
+  MONEY_ACCESS_AUD: aud,
+  MONEY_ACCESS_TEAM: "team.example.com",
+  MONEY_ACCESS_EMAIL: owner,
+};
+it.each(Object.entries(settings))("fails closed with only %s configured", async (name, value) => {
+  for (const key of Object.keys(settings)) vi.stubEnv(key, undefined);
+  const headers = { host: loopback, "cf-ray": "1" };
   expect(await status(undefined, headers)).toBe(200);
+  vi.stubEnv(name, value);
+  expect(await status(undefined, headers)).toBe(401);
+  expect(await status(undefined, { host: loopback, "x-forwarded-host": loopback })).toBe(200);
+});
+
+it("requires auth for a copied non-loopback host when only Access is configured", async () => {
+  vi.stubEnv("MONEY_PUBLIC_HOST", undefined);
+  expect(await status(undefined, { host, "x-forwarded-host": host })).toBe(401);
 });

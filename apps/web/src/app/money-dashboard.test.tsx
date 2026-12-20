@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { getDbPath } from "@mf-dashboard/db/db-path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import * as money from "../lib/money/read";
 import { MoneyDashboard } from "./money-dashboard";
 
 vi.mock("@mf-dashboard/db/db-path", () => ({ getDbPath: vi.fn<typeof getDbPath>() }));
@@ -42,6 +43,7 @@ beforeEach(() => {
   vi.mocked(getDbPath).mockReturnValue(join(dir, "demo.db"));
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllEnvs();
   rmSync(dir, { recursive: true, force: true });
 });
@@ -67,4 +69,18 @@ it("allows markdown alone when the optional JSON file is absent", () => {
   const html = renderToStaticMarkup(<MoneyDashboard />);
   expect(html).toContain("9,999円");
   expect(html).not.toContain('role="alert"');
+  expect(html).toContain("25日〜月末の引き落とし予定額");
+});
+
+it("shows an unknown update time without claiming that 48 hours have elapsed", () => {
+  const snapshot = money.readMoney();
+  if (!snapshot) throw new Error("missing test budget");
+  vi.spyOn(money, "readMoney").mockReturnValueOnce({
+    ...snapshot,
+    urgent: true,
+    bankDate: undefined,
+  });
+  const html = renderToStaticMarkup(<MoneyDashboard />);
+  expect(html).toContain("最終更新日時を確認できません");
+  expect(html).not.toContain("48時間");
 });
