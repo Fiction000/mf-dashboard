@@ -10,9 +10,10 @@ function localDatabasePath(value: string) {
   if (!path || /^[?#]/.test(path)) return undefined;
   try {
     // Relative SQLite file URLs are relative to the process, not the filesystem root.
+    // The base directory is a runtime input. Never trace the working tree into the server bundle.
     const url = path.startsWith("/")
       ? new URL(value)
-      : new URL(path, pathToFileURL(resolve(".") + sep));
+      : new URL(path, pathToFileURL(resolve(/* turbopackIgnore: true */ ".") + sep));
     const local = fileURLToPath(url);
     return local.endsWith(sep) || local.includes("\0") ? undefined : local;
   } catch {
@@ -28,12 +29,13 @@ export function getDbPath(): string {
   const local = process.env.DATABASE_URL && localDatabasePath(process.env.DATABASE_URL.trim());
   if (local) return local;
 
-  const cwdDataDir = join(process.cwd(), "data");
+  // These directories are provided by the host and may contain private databases.
+  const cwdDataDir = join(/* turbopackIgnore: true */ process.cwd(), "data");
   if (existsSync(cwdDataDir)) {
     return join(cwdDataDir, "moneyforward.db");
   }
 
-  const rootDataDir = join(process.cwd(), "..", "..", "data");
+  const rootDataDir = join(/* turbopackIgnore: true */ process.cwd(), "..", "..", "data");
   if (existsSync(rootDataDir)) {
     return join(rootDataDir, "moneyforward.db");
   }
