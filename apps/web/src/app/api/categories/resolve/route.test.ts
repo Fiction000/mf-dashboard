@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const resolveTransactionMock = vi.fn<(input: unknown) => Promise<unknown>>();
 const resolveMerchantRuleMock = vi.fn<(input: unknown) => Promise<unknown>>();
@@ -27,8 +27,10 @@ function postResolve(body: unknown, headers: HeadersInit = {}) {
 }
 
 beforeEach(() => {
-  vi.unstubAllEnvs();
   vi.clearAllMocks();
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
 });
 
 describe("POST /api/categories/resolve", () => {
@@ -159,4 +161,29 @@ describe("POST /api/categories/resolve", () => {
     expect(response.status).toBe(403);
     expect(resolveTransactionMock).not.toHaveBeenCalled();
   });
+});
+
+it("accepts the public HTTPS origin over a loopback hop and ignores forged forwarding headers", async () => {
+  vi.stubEnv("MONEY_PUBLIC_HOST", "budget.example.com");
+  const payload = {
+    mode: "transaction",
+    mfId: "tx-local",
+    category: "食費",
+    subCategory: "カフェ",
+  };
+  const headers = { host: "budget.example.com", origin: "https://budget.example.com" };
+  expect((await POST(postResolve(payload, headers))).status).toBe(200);
+  expect(
+    (
+      await POST(
+        postResolve(payload, {
+          ...headers,
+          origin: "https://other.example.com",
+          "x-forwarded-host": "other.example.com",
+          "x-forwarded-proto": "https",
+        }),
+      )
+    ).status,
+  ).toBe(403);
+  expect(resolveTransactionMock).toHaveBeenCalledTimes(1);
 });

@@ -17,6 +17,14 @@ describe("isLLMEnabled", () => {
     expect(isLLMEnabled()).toBe(false);
   });
 
+  it("keeps the local budget dashboard offline even with a configured AI provider", () => {
+    process.env.AI_PROVIDER = "openai";
+    process.env.AI_MODEL = "test-model";
+    process.env.AI_API_KEY = "test-api-key";
+    process.env.BUDGET_MD_PATH = "sample.md";
+    expect(isLLMEnabled()).toBe(false);
+  });
+
   it("is enabled when every variable is configured", () => {
     process.env.AI_PROVIDER = "openai";
     process.env.AI_MODEL = "test-model";

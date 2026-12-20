@@ -187,7 +187,7 @@ export function AssetHistoryChartClient({ data, height = 350 }: AssetHistoryChar
             className="self-end sm:self-auto"
           />
         </div>
-        <div className="flex gap-2 mt-3 overflow-x-auto pb-2">
+        <div className="flex flex-wrap gap-2 mt-3 pb-2">
           {categoryLines.map((line) => {
             const diff = categoryDiffs?.[line.dataKey];
             return (

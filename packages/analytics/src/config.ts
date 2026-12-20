@@ -17,6 +17,13 @@ const providers: Record<Provider, () => ReturnType<typeof createOpenAI>> = {
 };
 
 export function isLLMEnabled(): boolean {
+  if (
+    process.env.MONEY_PUBLIC_HOST ||
+    process.env.BUDGET_JSON_PATH ||
+    process.env.BUDGET_MD_PATH ||
+    process.env.PAYPAY_DB_PATH
+  )
+    return false;
   return !!(process.env.AI_PROVIDER && process.env.AI_MODEL && process.env.AI_API_KEY);
 }
 

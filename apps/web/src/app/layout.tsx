@@ -56,9 +56,9 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
           defaultGroupId={defaultGroupId}
           notifications={<AccountNotifications />}
         />
-        <div className="flex pt-14">
+        <div className="flex pt-25 lg:pt-14">
           <Sidebar reviewQueueCount={reviewQueueCount} />
-          <main className="flex-1 lg:ml-60 overflow-x-hidden px-4 py-6 lg:px-8">
+          <main className="min-w-0 flex-1 lg:ml-60 overflow-x-hidden px-4 py-4 lg:py-6 lg:px-8">
             <div className="max-w-7xl mx-auto w-full">{children}</div>
           </main>
         </div>

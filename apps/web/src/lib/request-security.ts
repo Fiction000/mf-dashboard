@@ -6,6 +6,12 @@ export function isSameOriginRequest(request: Request): boolean {
   const origin = request.headers.get("origin");
   if (!origin) return false;
 
+  const publicHost = process.env.MONEY_PUBLIC_HOST?.trim().toLowerCase();
+  if (publicHost) {
+    const host = request.headers.get("host")?.toLowerCase();
+    return !!host && origin === (host === publicHost ? `https://${host}` : `http://${host}`);
+  }
+
   try {
     const requestUrl = new URL(request.url);
     const originUrl = new URL(origin);

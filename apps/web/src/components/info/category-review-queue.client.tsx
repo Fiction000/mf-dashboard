@@ -216,9 +216,13 @@ export function CategoryReviewQueueClient({
   }
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div role="tablist" aria-label="要確認ステータス絞り込み" className="flex flex-wrap gap-2">
+    <div className="space-y-4 [overflow-wrap:anywhere]">
+      <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+        <div
+          role="tablist"
+          aria-label="要確認ステータス絞り込み"
+          className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:shrink-0"
+        >
           {FILTER_TABS.map((tab) => {
             const isSelected = activeTab === tab.id;
             const count = counts[tab.id];
@@ -230,7 +234,7 @@ export function CategoryReviewQueueClient({
                 aria-selected={isSelected}
                 onClick={() => setActiveTab(tab.id)}
                 className={cn(
-                  "inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors",
+                  "inline-flex min-h-10 items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors",
                   isSelected
                     ? "border-primary bg-primary text-primary-foreground shadow-sm"
                     : "border-border bg-card text-foreground hover:bg-muted",
@@ -251,7 +255,7 @@ export function CategoryReviewQueueClient({
         </div>
 
         <p className="text-sm text-muted-foreground">
-          ローカル分類レイヤーに保存され、Money Forward 本番データには書き込みません。
+          分類はダッシュボード内に保存します。Money Forward の明細は変わりません。
         </p>
       </div>
 
@@ -397,7 +401,7 @@ export function CategoryReviewQueueClient({
                                   subCategory: candidate.subCategory,
                                 })
                               }
-                              className="rounded-full border-primary/40 hover:border-primary hover:bg-primary/10"
+                              className="h-auto min-h-10 max-w-full whitespace-normal rounded-full border-primary/40 hover:border-primary hover:bg-primary/10"
                             >
                               <Check className="h-3.5 w-3.5 text-primary" />
                               <span>
@@ -413,7 +417,7 @@ export function CategoryReviewQueueClient({
 
                   {/* Custom (大項目, 中項目) selector & explicit resolution actions */}
                   <div className="flex flex-col gap-3 border-t border-border pt-3 lg:flex-row lg:items-end lg:justify-between">
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:w-96">
+                    <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 lg:w-96">
                       <div className="space-y-1">
                         <label
                           htmlFor={`category-${item.mfId}`}
@@ -427,7 +431,7 @@ export function CategoryReviewQueueClient({
                           value={selection.category}
                           disabled={!allowEditing || isBusy}
                           onChange={(event) => updateCategory(item, event.target.value)}
-                          className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50"
+                          className="flex h-11 min-w-0 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50"
                         >
                           {categoryNames.map((cat) => (
                             <option key={cat} value={cat}>
@@ -450,7 +454,7 @@ export function CategoryReviewQueueClient({
                           value={selection.subCategory}
                           disabled={!allowEditing || isBusy}
                           onChange={(event) => updateSubCategory(item, event.target.value)}
-                          className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50"
+                          className="flex h-11 min-w-0 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50"
                         >
                           {subCategoryNames.map((sub) => (
                             <option key={sub} value={sub}>
@@ -461,7 +465,7 @@ export function CategoryReviewQueueClient({
                       </div>
                     </div>
 
-                    <div className="flex flex-col gap-2 sm:items-end">
+                    <div className="flex flex-col gap-2 sm:items-end [&_button]:min-h-10 [&_button]:w-full sm:[&_button]:w-auto">
                       <div className="flex flex-wrap gap-2">
                         <Button
                           type="button"

@@ -81,6 +81,23 @@ export function Sidebar({ reviewQueueCount = 0 }: SidebarProps) {
 
   return (
     <>
+      <nav
+        aria-label="よく使うページ"
+        className="fixed inset-x-0 top-14 z-30 flex h-11 items-center justify-evenly border-b bg-card text-sm font-medium lg:hidden"
+      >
+        <Link className="p-2" href="/">
+          今月の家計
+        </Link>
+        <Link className="p-2" href="/categories/review">
+          要確認{" "}
+          <span className="rounded-full bg-warning px-2 py-0.5 text-warning-foreground">
+            {reviewQueueCount}
+          </span>
+        </Link>
+        <Link className="p-2" href="/#overview">
+          資産と収支
+        </Link>
+      </nav>
       {/* Desktop Sidebar */}
       <aside className="fixed left-0 top-14 z-30 hidden h-[calc(100dvh-3.5rem)] w-60 border-r bg-card lg:block">
         <NavContent reviewQueueCount={reviewQueueCount} />
@@ -159,7 +176,7 @@ function NavContent({ onItemClick, reviewQueueCount }: NavContentProps) {
                       : "bg-warning text-warning-foreground",
                   )}
                 >
-                  {badgeCount > 99 ? "99+" : badgeCount}
+                  {badgeCount}
                 </span>
               )}
             </Link>
