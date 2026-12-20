@@ -89,7 +89,10 @@ export function MoneyDashboard() {
         <h2 className="font-bold">引き落としと連携状況</h2>
         {data.urgent && (
           <p role="alert" className="rounded-md bg-red-50 p-3 font-bold text-red-800">
-            メイン口座が連携エラーです。最終更新（{data.bankDate}）から48時間を超えました。
+            メイン口座が連携エラーです。
+            {data.bankDate
+              ? `最終更新（${data.bankDate}）から48時間を超えました。`
+              : "最終更新日時を確認できません。"}
             {data.payWeek && "給与の振り込みと引き落としが近いため、銀行の残高を確認してください。"}
           </p>
         )}
@@ -103,7 +106,7 @@ export function MoneyDashboard() {
             まであと{commitments.days}日
           </strong>
           <span>
-            月末までの引き落とし予定額 <b className="text-lg">{yen(commitments.total)}</b>
+            25日〜月末の引き落とし予定額 <b className="text-lg">{yen(commitments.total)}</b>
           </span>
         </div>
         <p className="text-xs text-muted-foreground">

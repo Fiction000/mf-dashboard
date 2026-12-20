@@ -57,7 +57,7 @@ function moneyForward(db: DatabaseSync) {
   });
   const rows = db
     .prepare(`SELECT t.date, t.account_id accountId,t.type,t.amount, t.mf_id mfId, t.description,
-    t.category,t.sub_category subCategory, t.is_transfer isTransfer, t.transfer_target_account_id transferTargetAccountId,
+    t.category,t.sub_category subCategory, t.is_transfer isTransfer,
     t.is_excluded_from_calculation excluded, o.note
     FROM transactions t LEFT JOIN transaction_category_overrides o ON o.mf_id=t.mf_id
     WHERE t.date>=date('now','+9 hours','start of month','-1 month')`)
@@ -78,7 +78,6 @@ function moneyForward(db: DatabaseSync) {
       date: String(row.date),
       amount: Number(row.amount),
       accountId: row.accountId as number | null,
-      transferTargetAccountId: row.transferTargetAccountId as number | null,
       excluded: !!row.excluded,
       tags: [effective.category, effective.subCategory, row.note].join(" "),
     };

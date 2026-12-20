@@ -175,12 +175,11 @@ it.each([aud, ""])("rejects forwarded loopback traffic with audience '%s'", asyn
     loopback + ",",
     "",
   ]) {
-    expect(await status(undefined, { host: loopback, "x-forwarded-host": value }), value).toBe(401);
+    expect(await status(undefined, { host: loopback, "x-forwarded-host": value })).toBe(401);
   }
   for (const header of ["cf-ray", "cf-connecting-ip", assertion]) {
     expect(
       await status(undefined, { host: loopback, "x-forwarded-host": loopback, [header]: "1" }),
-      header,
     ).toBe(401);
   }
 });

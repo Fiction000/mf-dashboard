@@ -1,7 +1,3 @@
-import {
-  createNormalTransactionMirrorKeys,
-  hasNormalTransactionMirror,
-} from "@mf-dashboard/db/shared/transfer";
 import type { z } from "zod";
 import type { Budget, loansSchema, subscriptionsSchema } from "./config";
 import { monthlyReport } from "./config";
@@ -11,7 +7,6 @@ export type Transaction = Purchase & {
   accountId: number | null;
   type: string;
   isTransfer: boolean;
-  transferTargetAccountId: number | null;
   excluded: boolean;
   tags: string;
 };
@@ -56,12 +51,8 @@ function matches(text: string, words: string[]) {
 }
 
 export function cardExpenses(rows: Transaction[]) {
-  const keys = createNormalTransactionMirrorKeys(rows);
-  return rows.filter((row) => {
-    if (row.isTransfer && hasNormalTransactionMirror(row, keys)) return false;
-    // Card limits cover purchases only. Standalone transfers are settlements.
-    return !row.isTransfer && !row.excluded && row.type === "expense";
-  });
+  // Card limits count purchases only. Both mirrored and standalone transfers are settlements.
+  return rows.filter((row) => !row.isTransfer && !row.excluded && row.type === "expense");
 }
 
 export function renewals(register: Register | null, today: string) {
@@ -106,14 +97,16 @@ function commitments(
 ) {
   const [year, month] = today.split("-").map(Number);
   const start = today.slice(0, 7);
-  const monthEnd = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+  const end = new Date(Date.UTC(year, month, 0));
+  const lastDay = end.getUTCDate();
+  const monthEnd = end.toISOString().slice(0, 10);
   const inWindow = (date: string) => date >= today && date >= start + "-25" && date <= monthEnd;
   const due = budget.debits.filter((row) => inWindow(row.date));
   const balances = [...budget.balances];
   for (const item of loans?.items ?? []) {
     if (!balances.some((b) => b.name === item.name))
       balances.push({ name: item.name, amount: item.balance, as_of: loans!.reported_on });
-    const date = start + "-" + String(item.due_day).padStart(2, "0");
+    const date = start + "-" + String(Math.min(item.due_day, lastDay)).padStart(2, "0");
     if (inWindow(date) && !due.some((d) => d.name === item.name))
       due.push({ date, amount: item.minimum_payment, name: item.name });
   }
@@ -238,8 +231,10 @@ export function summarize({
   const declared = budget.additions.find((a) => a.month === month)?.count;
   const bank = budget.bank_account ? status(budget.bank_account) : undefined;
   const updated = bank?.updated?.replace(/^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)$/, "$1+09:00");
+  const updatedAt = Date.parse(updated ?? "");
+  const hasUpdate = Number.isFinite(updatedAt);
   const urgent =
-    bank?.status === "error" && !!updated && now.getTime() - Date.parse(updated) > 48 * 3600000;
+    bank?.status === "error" && (!hasUpdate || now.getTime() - updatedAt > 48 * 3600000);
   const all: Purchase[] = [...cards, ...purchases];
   const clusters = (Object.keys(patterns) as Array<keyof typeof patterns>).map((key) => {
     const rows = all.filter((t) => patterns[key].test(t.merchant.normalize("NFKC")));
@@ -261,7 +256,7 @@ export function summarize({
       [family.account, personal.account, budget.bank_account].filter((id) => id && !status(id))
         .length,
     urgent,
-    bankDate: updated?.slice(0, 10),
+    bankDate: hasUpdate ? updated?.slice(0, 10) : undefined,
     payWeek: day >= 20,
     family: {
       cap: family.cap,

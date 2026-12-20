@@ -21,7 +21,6 @@ const tx: Transaction = {
   excluded: false,
   tags: "",
   isTransfer: false,
-  transferTargetAccountId: null,
 };
 const statement: Statement = {
   date,

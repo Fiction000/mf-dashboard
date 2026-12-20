@@ -3,8 +3,19 @@ import { NextResponse, type NextRequest } from "next/server";
 import { isSameOriginRequest } from "./lib/request-security";
 
 const assertion = "cf-access-jwt-assertion";
-const forwardedHeaders = ["cf-connecting-ip", "cf-ray", assertion, "x-forwarded-host"];
+const forwardedHeaders = ["cf-connecting-ip", "cf-ray", assertion];
+const loopbackHost = /^(?:localhost|127\.0\.0\.1)(?::\d{1,5})?$/;
 let cache: { url: string; keys: ReturnType<typeof createRemoteJWKSet> } | undefined;
+
+function isForwarded(headers: Headers, host: string) {
+  if (forwardedHeaders.some((name) => headers.has(name))) return true;
+  const value = headers.get("x-forwarded-host");
+  if (value === null) return false;
+
+  // Next.js copies Host into X-Forwarded-Host even on a direct loopback request.
+  const chain = value.split(",").map((entry) => entry.trim().toLowerCase());
+  return chain[0] !== host || chain.some((entry) => !loopbackHost.test(entry));
+}
 
 async function isOwner(request: NextRequest) {
   const team = process.env.MONEY_ACCESS_TEAM?.trim();
@@ -40,14 +51,19 @@ async function isOwner(request: NextRequest) {
 
 export async function proxy(request: NextRequest) {
   const publicHost = process.env.MONEY_PUBLIC_HOST?.trim().toLowerCase();
-  const host = request.headers.get("host")?.toLowerCase() ?? "";
+  const host = request.headers.get("host")?.trim().toLowerCase() ?? "";
   const external = !!publicHost && host === publicHost;
-  if (publicHost && !external && !/^(?:localhost|127\.0\.0\.1)(?::\d{1,5})?$/.test(host)) {
+  if (publicHost && !external && !loopbackHost.test(host)) {
     return new NextResponse(null, { status: 421 });
   }
-  const forwarded = forwardedHeaders.some((name) => request.headers.has(name));
+  const configured = Boolean(
+    publicHost ||
+    process.env.MONEY_ACCESS_AUD ||
+    process.env.MONEY_ACCESS_TEAM ||
+    process.env.MONEY_ACCESS_EMAIL,
+  );
   if (
-    (external || (forwarded && Boolean(publicHost || process.env.MONEY_ACCESS_AUD))) &&
+    (external || (configured && isForwarded(request.headers, host))) &&
     !(await isOwner(request))
   ) {
     return new NextResponse(null, { status: 401 });
