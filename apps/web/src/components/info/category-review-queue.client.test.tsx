@@ -226,4 +226,140 @@ describe("CategoryReviewQueueClient", () => {
       screen.getByText("確認が必要な明細はありません。すべてのカテゴリが解決済みです。"),
     ).toBeTruthy();
   });
+
+  it("shows matched Apple receipt hints with 1-click confirmation and bulk-resolves unmatched Apple bills", async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(() =>
+        Promise.resolve(new Response(JSON.stringify({ mode: "ok" }), { status: 200 })),
+      );
+
+    const appleItems: CategoryReviewQueueItem[] = [
+      {
+        mfId: "tx-apple-1",
+        date: "2026-12-02",
+        amount: 480,
+        type: "expense",
+        description: "ＡＰＰＬＥ　ＣＯＭ　ＢＩＬＬ",
+        normalizedMerchant: "apple com bill",
+        accountName: "Card A",
+        rawCategory: "通信費",
+        rawSubCategory: "その他通信費",
+        status: "opaque",
+        isOpaque: true,
+        confidence: 1,
+        topCandidates: [],
+        merchantTransactionCount: 3,
+      },
+      {
+        mfId: "tx-apple-2",
+        date: "2026-08-10",
+        amount: 300,
+        type: "expense",
+        description: "ＡＰＰＬＥ　ＣＯＭ　ＢＩＬＬ",
+        normalizedMerchant: "apple com bill",
+        accountName: "Card A",
+        rawCategory: "通信費",
+        rawSubCategory: "その他通信費",
+        status: "opaque",
+        isOpaque: true,
+        confidence: 1,
+        topCandidates: [],
+        merchantTransactionCount: 3,
+      },
+      {
+        mfId: "tx-apple-3",
+        date: "2026-08-05",
+        amount: 100,
+        type: "expense",
+        description: "ＡＰＰＬＥ　ＣＯＭ　ＢＩＬＬ",
+        normalizedMerchant: "apple com bill",
+        accountName: "Card A",
+        rawCategory: "未分類",
+        rawSubCategory: "未分類",
+        status: "opaque",
+        isOpaque: true,
+        confidence: 1,
+        topCandidates: [],
+        merchantTransactionCount: 3,
+      },
+    ];
+
+    render(
+      <CategoryReviewQueueClient
+        initialItems={appleItems}
+        taxonomy={{
+          ...taxonomy,
+          expense: [
+            ...taxonomy.expense,
+            { category: "趣味・娯楽", subCategory: "映画・音楽・ゲーム" },
+            { category: "デジタル", subCategory: "アプリ課金" },
+          ],
+        }}
+        appleHints={{
+          "tx-apple-1": {
+            matched: true,
+            receiptDate: "2026-12-02",
+            dayDiff: 0,
+            items: [{ app: "radiko", plan: "プレミアム", amountYen: 480 }],
+            recommendedCategory: "趣味・娯楽",
+            recommendedSubCategory: "映画・音楽・ゲーム",
+          },
+          "tx-apple-2": {
+            matched: false,
+            items: [],
+            recommendedCategory: "デジタル",
+            recommendedSubCategory: "アプリ課金",
+          },
+          "tx-apple-3": {
+            matched: false,
+            items: [],
+            recommendedCategory: "デジタル",
+            recommendedSubCategory: "アプリ課金",
+          },
+        }}
+      />,
+    );
+
+    expect(screen.getByText("radiko")).toBeTruthy();
+    expect(screen.getByText(/未突合 2件を一括分類/)).toBeTruthy();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /趣味・娯楽 \/ 映画・音楽・ゲーム で確定/ }),
+    );
+    await waitFor(() => expect(screen.queryByText("radiko")).toBeNull());
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/categories/resolve",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          mode: "transaction",
+          mfId: "tx-apple-1",
+          category: "趣味・娯楽",
+          subCategory: "映画・音楽・ゲーム",
+          note: "Apple領収書: radiko",
+        }),
+      }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /未突合 2件を一括分類/ }));
+    await waitFor(() =>
+      expect(
+        screen.getByText("確認が必要な明細はありません。すべてのカテゴリが解決済みです。"),
+      ).toBeTruthy(),
+    );
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/categories/resolve",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          mode: "bulk_transaction",
+          mfIds: ["tx-apple-2", "tx-apple-3"],
+          category: "デジタル",
+          subCategory: "アプリ課金",
+          note: "Apple領収書未突合のため一括フォールバック分類",
+        }),
+      }),
+    );
+  });
 });

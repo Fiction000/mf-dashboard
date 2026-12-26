@@ -58,3 +58,28 @@ it.each([
     expect(container.textContent).not.toContain("-0円");
   },
 );
+
+it("renders itemized special expenses and halves them when switching to half-share", () => {
+  render(
+    <FamilyBudget
+      family={{
+        cap: 9999,
+        ordinary: 4000,
+        buffer: 500,
+        special: 3700,
+        specialItems: [
+          { date: "2025-01-04", label: "家電（特別費）", merchant: "Shop A", amount: 1500 },
+          { date: "2025-01-17", label: "小旅行（特別費）", merchant: "Rail A", amount: 2200 },
+        ],
+        balance: 5499,
+        coverage: "2025-01-20",
+      }}
+      remainingDays={10}
+    />,
+  );
+  expect(screen.getByText(/家電（特別費）/)).toBeTruthy();
+  expect(screen.getByText("1,500円")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /ひとり分/ }));
+  expect(screen.getByText("750円")).toBeTruthy();
+  expect(screen.getByText("1,100円")).toBeTruthy();
+});

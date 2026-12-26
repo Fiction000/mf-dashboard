@@ -157,3 +157,42 @@ export const AccountNotFound: Story = {
     mocked(getAccountByMfId).mockResolvedValue(null);
   },
 };
+
+export const ApiSuspended: Story = {
+  name: "API停止中（古い残高）",
+  args: {
+    mfId: "abc123",
+    override: {
+      apiSuspended: true,
+      suspendedSince: "2025-04-15",
+      reason: "銀行側の都合によりAPI連携停止中",
+    },
+  },
+  beforeEach() {
+    mocked(getAccountByMfId).mockResolvedValue({
+      ...mockAccount,
+      totalAssets: 12345,
+    });
+    mocked(getHoldingsByAccountId).mockResolvedValue([]);
+  },
+};
+
+export const ApiSuspendedWithManualBalance: Story = {
+  name: "API停止中（手動残高上書き）",
+  args: {
+    mfId: "abc123",
+    override: {
+      apiSuspended: true,
+      suspendedSince: "2025-04-15",
+      manualBalance: 250000,
+      manualBalanceAsOf: "2025-04-25",
+    },
+  },
+  beforeEach() {
+    mocked(getAccountByMfId).mockResolvedValue({
+      ...mockAccount,
+      totalAssets: 12345,
+    });
+    mocked(getHoldingsByAccountId).mockResolvedValue([]);
+  },
+};

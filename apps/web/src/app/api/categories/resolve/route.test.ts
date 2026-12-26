@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const resolveTransactionMock = vi.fn<(input: unknown) => Promise<unknown>>();
+const resolveTransactionsBulkMock = vi.fn<(inputs: unknown) => Promise<unknown[]>>();
 const resolveMerchantRuleMock = vi.fn<(input: unknown) => Promise<unknown>>();
 const revalidatePathMock = vi.fn<(path: string, type?: "layout" | "page") => void>();
 
 vi.mock("@mf-dashboard/db/queries/category-review", () => ({
   resolveCategoryReviewTransaction: resolveTransactionMock,
+  resolveCategoryReviewTransactionsBulk: resolveTransactionsBulkMock,
   resolveCategoryReviewMerchantRule: resolveMerchantRuleMock,
 }));
 vi.mock("next/cache", () => ({ revalidatePath: revalidatePathMock }));
@@ -160,6 +162,30 @@ describe("POST /api/categories/resolve", () => {
     );
     expect(response.status).toBe(403);
     expect(resolveTransactionMock).not.toHaveBeenCalled();
+  });
+
+  it("bulk-resolves deduplicated transaction overrides in bulk_transaction mode", async () => {
+    resolveTransactionsBulkMock.mockResolvedValue([
+      { id: 1, mfId: "tx-1", category: "デジタル", subCategory: "アプリ課金" },
+      { id: 2, mfId: "tx-2", category: "デジタル", subCategory: "アプリ課金" },
+    ]);
+
+    const response = await POST(
+      postResolve({
+        mode: "bulk_transaction",
+        mfIds: ["tx-1", "tx-2", "tx-1"],
+        category: "デジタル",
+        subCategory: "アプリ課金",
+        note: "bulk fallback",
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(resolveTransactionsBulkMock).toHaveBeenCalledWith([
+      { mfId: "tx-1", category: "デジタル", subCategory: "アプリ課金", note: "bulk fallback" },
+      { mfId: "tx-2", category: "デジタル", subCategory: "アプリ課金", note: "bulk fallback" },
+    ]);
+    expect(revalidatePathMock).toHaveBeenCalledWith("/", "layout");
   });
 });
 

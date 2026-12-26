@@ -3,6 +3,8 @@ import {
   type ReviewQueueStatus,
 } from "@mf-dashboard/db/queries/category-review";
 import { NextResponse } from "next/server";
+import { matchAppleReceipt } from "../../../../lib/money/apple-receipts";
+import { readAppleReceipts } from "../../../../lib/money/read";
 
 const VALID_STATUSES = new Set<ReviewQueueStatus>(["needs_review", "opaque", "abstained"]);
 
@@ -16,9 +18,14 @@ export async function GET(request: Request) {
   }
 
   const queue = await getCategoryReviewQueue({ groupId: groupIdParam });
-  const items = statusParam
+  const receipts = readAppleReceipts();
+  const filtered = statusParam
     ? queue.items.filter((item) => item.status === statusParam)
     : queue.items;
+  const items = filtered.map((item) => {
+    const appleHint = matchAppleReceipt(item, receipts);
+    return appleHint ? { ...item, appleHint } : item;
+  });
 
   return NextResponse.json(
     {

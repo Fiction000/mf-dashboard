@@ -1,14 +1,23 @@
 "use client";
 
 import { useState } from "react";
-import type { summarize } from "../lib/money/summary";
+import type { AdjustedItem, summarize } from "../lib/money/summary";
 import { Balance, Gauge, shortDate, yen } from "./money-format";
+
+type FamilyData = Omit<
+  ReturnType<typeof summarize>["family"],
+  "specialItems" | "excludedItems" | "excludedTotal"
+> & {
+  specialItems?: AdjustedItem[];
+  excludedItems?: AdjustedItem[];
+  excludedTotal?: number;
+};
 
 export function FamilyBudget({
   family,
   remainingDays,
 }: {
-  family: ReturnType<typeof summarize>["family"];
+  family: FamilyData;
   remainingDays: number;
 }) {
   const [half, setHalf] = useState(false);
@@ -19,6 +28,10 @@ export function FamilyBudget({
   };
   const daily =
     family.balance === null ? null : Math.max(0, Math.floor(family.balance / remainingDays));
+  const specialItems = family.specialItems ?? [];
+  const excludedItems = family.excludedItems ?? [];
+  const excludedTotal = family.excludedTotal ?? 0;
+
   return (
     <section className="min-w-0 space-y-3 p-4 lg:p-6">
       <div className="flex flex-wrap items-baseline justify-between gap-1">
@@ -74,9 +87,30 @@ export function FamilyBudget({
           </div>
         ))}
       </dl>
-      <p className="border-t pt-2 text-sm">
-        別枠の特別費 <strong className="text-expense">{yen(share(family.special))}</strong>
-      </p>
+      <div className="space-y-1 border-t pt-2 text-sm">
+        <p className="flex flex-wrap items-baseline justify-between gap-1">
+          <span>別枠の特別費</span>
+          <strong className="text-expense">{yen(share(family.special))}</strong>
+        </p>
+        {specialItems.length > 0 && (
+          <ul className="space-y-0.5 text-xs text-muted-foreground">
+            {specialItems.map((item, i) => (
+              <li key={i} className="flex flex-wrap justify-between gap-2">
+                <span>
+                  {shortDate(item.date)} {item.label}
+                </span>
+                <span>{yen(share(item.amount))}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {excludedTotal > 0 && (
+          <p className="text-xs text-muted-foreground">
+            除外（立替等） {yen(share(excludedTotal))}（
+            {excludedItems.map((item) => `${shortDate(item.date)} ${item.label}`).join("・")}）
+          </p>
+        )}
+      </div>
     </section>
   );
 }

@@ -5,13 +5,15 @@ import { AmountDisplay } from "../ui/amount-display";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
 import { EmptyState } from "../ui/empty-state";
 import { MetricLabel } from "../ui/metric-label";
+import type { AccountCardOverride } from "./account-card";
 
 interface AccountSummaryCardProps {
   mfId: string;
   groupId?: string;
+  override?: AccountCardOverride;
 }
 
-export async function AccountSummaryCard({ mfId, groupId }: AccountSummaryCardProps) {
+export async function AccountSummaryCard({ mfId, groupId, override }: AccountSummaryCardProps) {
   const account = await getAccountByMfId(mfId, groupId);
 
   if (!account) {
@@ -24,6 +26,8 @@ export async function AccountSummaryCard({ mfId, groupId }: AccountSummaryCardPr
 
   const holdingsTotal = assets.reduce((sum, h) => sum + (h.amount || 0), 0);
   const liabilitiesTotal = liabilities.reduce((sum, h) => sum + (h.amount || 0), 0);
+  const isApiSuspended = Boolean(override?.apiSuspended);
+  const hasManualBalance = override?.manualBalance !== undefined;
 
   return (
     <Card>
@@ -33,9 +37,39 @@ export async function AccountSummaryCard({ mfId, groupId }: AccountSummaryCardPr
       <CardContent>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
           <div>
-            <MetricLabel title="総資産" />
+            <MetricLabel
+              title={
+                isApiSuspended && hasManualBalance
+                  ? "手動残高"
+                  : isApiSuspended
+                    ? "総資産（API停止前の古い残高）"
+                    : "総資産"
+              }
+            />
             <div>
-              <AmountDisplay amount={account.totalAssets} size="2xl" weight="bold" />
+              {isApiSuspended && hasManualBalance ? (
+                <>
+                  <AmountDisplay amount={override!.manualBalance!} size="2xl" weight="bold" />
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {override?.manualBalanceAsOf ? `${override.manualBalanceAsOf}時点・` : ""}
+                    MF旧残高: {account.totalAssets.toLocaleString("ja-JP")}円
+                  </p>
+                </>
+              ) : isApiSuspended ? (
+                <>
+                  <AmountDisplay
+                    amount={account.totalAssets}
+                    size="2xl"
+                    weight="bold"
+                    className="text-muted-foreground line-through"
+                  />
+                  <p className="mt-1 text-xs text-warning-foreground">
+                    現在残高は未確認（budget.json で手動上書き可）
+                  </p>
+                </>
+              ) : (
+                <AmountDisplay amount={account.totalAssets} size="2xl" weight="bold" />
+              )}
             </div>
           </div>
           {holdingsTotal > 0 && (

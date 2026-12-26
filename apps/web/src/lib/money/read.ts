@@ -5,7 +5,14 @@ import {
   createCategoryResolutionContext,
   resolveEffectiveCategory,
 } from "@mf-dashboard/db/shared/effective-category";
-import { budgetSchema, loansSchema, markdownBudget, subscriptionsSchema } from "./config";
+import { appleReceiptsCacheSchema, type AppleReceipt } from "./apple-receipts";
+import {
+  budgetSchema,
+  loansSchema,
+  markdownBudget,
+  subscriptionsSchema,
+  type AccountOverride,
+} from "./config";
 import { summarize, type Statement, type Status, type Transaction } from "./summary";
 
 type DataPath = string | undefined | (() => string);
@@ -32,10 +39,23 @@ function database<T>(path: DataPath, query: (db: DatabaseSync) => T) {
   });
 }
 
+function tableColumns(db: DatabaseSync, table: string): Set<string> {
+  const rows = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name?: string }>;
+  return new Set(rows.flatMap((row) => (typeof row.name === "string" ? [row.name] : [])));
+}
+
 type Categories = Parameters<typeof createCategoryResolutionContext>[0];
 function moneyForward(db: DatabaseSync) {
+  const accountCols = tableColumns(db, "accounts");
+  const statusCols = tableColumns(db, "account_statuses");
+  const nameCol = accountCols.has("name") ? "a.name" : "NULL";
+  const totalAssetsCol = statusCols.has("total_assets") ? "s.total_assets" : "NULL";
+  const errorMsgCol = statusCols.has("error_message") ? "s.error_message" : "NULL";
+
   const statuses = db
-    .prepare(`SELECT a.id, s.status, s.last_updated updated FROM accounts a
+    .prepare(`SELECT a.id, ${nameCol} name, s.status, s.last_updated updated,
+    ${totalAssetsCol} totalAssets, ${errorMsgCol} errorMessage
+    FROM accounts a
     LEFT JOIN account_statuses s ON s.account_id=a.id WHERE a.is_active=1`)
     .all() as Status[];
   const context = createCategoryResolutionContext({
@@ -83,6 +103,21 @@ function moneyForward(db: DatabaseSync) {
     };
   });
   return { transactions, statuses };
+}
+
+export function readAccountOverrides(): Map<number, AccountOverride> {
+  const env = process.env;
+  if (env.DEMO_MODE === "true" || !env.BUDGET_JSON_PATH) return new Map();
+  const parsed = budgetSchema.safeParse(json(env.BUDGET_JSON_PATH));
+  if (!parsed.success) return new Map();
+  return new Map(parsed.data.account_overrides.map((item) => [item.account, item]));
+}
+
+export function readAppleReceipts(): AppleReceipt[] {
+  const env = process.env;
+  if (env.DEMO_MODE === "true" || !env.APPLE_RECEIPTS_JSON_PATH) return [];
+  const parsed = appleReceiptsCacheSchema.safeParse(json(env.APPLE_RECEIPTS_JSON_PATH));
+  return parsed.success ? parsed.data.receipts : [];
 }
 
 export function readMoney() {
