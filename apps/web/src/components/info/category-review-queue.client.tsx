@@ -5,10 +5,11 @@ import type {
   CategoryTaxonomyByType,
   ReviewQueueStatus,
 } from "@mf-dashboard/db/queries/category-review";
-import { AlertTriangle, Check, CheckCircle2, Sparkles, Tag } from "lucide-react";
+import { AlertTriangle, Check, CheckCircle2, Mail, Sparkles, Tag } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { withBasePath } from "../../lib/base-path";
+import { APPLE_FALLBACK_CATEGORY, type AppleReceiptHint } from "../../lib/money/apple-receipts";
 import { cn } from "../../lib/utils";
 import { AmountDisplay } from "../ui/amount-display";
 import { Badge } from "../ui/badge";
@@ -21,6 +22,7 @@ type FilterTab = "all" | ReviewQueueStatus;
 interface CategoryReviewQueueClientProps {
   initialItems: CategoryReviewQueueItem[];
   taxonomy: CategoryTaxonomyByType;
+  appleHints?: Record<string, AppleReceiptHint>;
   allowEditing?: boolean;
   onResolved?: () => void;
 }
@@ -35,6 +37,12 @@ const FILTER_TABS: ReadonlyArray<{ id: FilterTab; label: string }> = [
   { id: "needs_review", label: "要確認" },
   { id: "opaque", label: "不透明決済" },
   { id: "abstained", label: "未分類・保留" },
+];
+
+const APPLE_FALLBACK_PRESETS: ReadonlyArray<SelectionPair> = [
+  { ...APPLE_FALLBACK_CATEGORY },
+  { category: "通信費", subCategory: "情報サービス" },
+  { category: "趣味・娯楽", subCategory: "映画・音楽・ゲーム" },
 ];
 
 function getStatusBadge(status: ReviewQueueStatus): {
@@ -67,7 +75,14 @@ function getCategoryGroups(
 function getDefaultSelection(
   item: CategoryReviewQueueItem,
   taxonomy: CategoryTaxonomyByType,
+  appleHint?: AppleReceiptHint,
 ): SelectionPair {
+  if (appleHint) {
+    return {
+      category: appleHint.recommendedCategory,
+      subCategory: appleHint.recommendedSubCategory,
+    };
+  }
   const firstCandidate = item.topCandidates[0];
   if (firstCandidate) {
     return {
@@ -90,6 +105,7 @@ function getDefaultSelection(
 export function CategoryReviewQueueClient({
   initialItems,
   taxonomy,
+  appleHints,
   allowEditing = true,
   onResolved,
 }: CategoryReviewQueueClientProps) {
@@ -99,6 +115,7 @@ export function CategoryReviewQueueClient({
   const [selections, setSelections] = useState<Record<string, SelectionPair>>({});
   const [opaqueRuleUnlocked, setOpaqueRuleUnlocked] = useState<Record<string, boolean>>({});
   const [submittingId, setSubmittingId] = useState<string | null>(null);
+  const [bulkFallback, setBulkFallback] = useState<SelectionPair>({ ...APPLE_FALLBACK_CATEGORY });
   const [feedback, setFeedback] = useState<{ kind: "success" | "error"; message: string } | null>(
     null,
   );
@@ -110,11 +127,16 @@ export function CategoryReviewQueueClient({
     abstained: items.filter((item) => item.status === "abstained").length,
   };
 
+  const unmatchedAppleItems = items.filter((item) => {
+    const hint = appleHints?.[item.mfId];
+    return item.type === "expense" && hint !== undefined && !hint.matched;
+  });
+
   const visibleItems =
     activeTab === "all" ? items : items.filter((item) => item.status === activeTab);
 
   function getSelection(item: CategoryReviewQueueItem): SelectionPair {
-    return selections[item.mfId] ?? getDefaultSelection(item, taxonomy);
+    return selections[item.mfId] ?? getDefaultSelection(item, taxonomy, appleHints?.[item.mfId]);
   }
 
   function updateCategory(item: CategoryReviewQueueItem, nextCategory: string) {
@@ -139,6 +161,7 @@ export function CategoryReviewQueueClient({
     item: CategoryReviewQueueItem,
     mode: "transaction" | "merchant_rule",
     pair: SelectionPair,
+    note?: string,
   ) {
     if (!allowEditing || submittingId !== null) return;
 
@@ -152,6 +175,7 @@ export function CategoryReviewQueueClient({
             mfId: item.mfId,
             category: pair.category,
             subCategory: pair.subCategory,
+            ...(note ? { note } : {}),
           }
         : {
             mode: "merchant_rule" as const,
@@ -215,6 +239,52 @@ export function CategoryReviewQueueClient({
     }
   }
 
+  async function submitBulkAppleFallback() {
+    if (!allowEditing || submittingId !== null || unmatchedAppleItems.length === 0) return;
+
+    const targetIds = unmatchedAppleItems.map((item) => item.mfId);
+    setSubmittingId("__bulk_apple__");
+    setFeedback(null);
+
+    try {
+      const response = await fetch(withBasePath("/api/categories/resolve"), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          mode: "bulk_transaction",
+          mfIds: targetIds,
+          category: bulkFallback.category,
+          subCategory: bulkFallback.subCategory,
+          note: "Apple領収書未突合のため一括フォールバック分類",
+        }),
+      });
+
+      if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(body?.error || `一括保存に失敗しました (HTTP ${response.status})`);
+      }
+
+      const targetSet = new Set(targetIds);
+      setItems((prev) => prev.filter((item) => !targetSet.has(item.mfId)));
+      setFeedback({
+        kind: "success",
+        message: `領収書メール未突合の APPLE COM BILL ${targetIds.length}件を ${bulkFallback.category} / ${bulkFallback.subCategory} で一括確定しました。`,
+      });
+      onResolved?.();
+      router.refresh();
+    } catch (error) {
+      setFeedback({
+        kind: "error",
+        message:
+          error instanceof Error
+            ? `一括確定に失敗しました: ${error.message}`
+            : "一括確定に失敗しました。もう一度お試しください。",
+      });
+    } finally {
+      setSubmittingId(null);
+    }
+  }
+
   return (
     <div className="space-y-4 [overflow-wrap:anywhere]">
       <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
@@ -268,6 +338,56 @@ export function CategoryReviewQueueClient({
         </div>
       )}
 
+      {unmatchedAppleItems.length > 0 && allowEditing && (
+        <div className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4 shadow-sm lg:flex-row lg:items-center lg:justify-between">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="warning">Apple 未突合</Badge>
+              <strong className="text-sm text-foreground">
+                領収書メールが見つからない APPLE COM BILL が {unmatchedAppleItems.length}件 あります
+              </strong>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              古い明細や保留分はフォールバックカテゴリへ一括で落とせます。
+            </p>
+          </div>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <select
+              aria-label="未突合 APPLE COM BILL の一括分類先"
+              value={`${bulkFallback.category}/${bulkFallback.subCategory}`}
+              disabled={submittingId !== null}
+              onChange={(event) => {
+                const [category, subCategory] = event.target.value.split("/");
+                if (category && subCategory) {
+                  setBulkFallback({ category, subCategory });
+                }
+              }}
+              className="h-10 rounded-md border border-input bg-background px-3 text-sm text-foreground"
+            >
+              {APPLE_FALLBACK_PRESETS.map((preset) => {
+                const value = `${preset.category}/${preset.subCategory}`;
+                return (
+                  <option key={value} value={value}>
+                    {preset.category} / {preset.subCategory}
+                  </option>
+                );
+              })}
+            </select>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={submittingId !== null}
+              onClick={submitBulkAppleFallback}
+              className="min-h-10"
+            >
+              <Check className="h-4 w-4" />
+              未突合 {unmatchedAppleItems.length}件を一括分類
+            </Button>
+          </div>
+        </div>
+      )}
+
       {feedback && (
         <div
           role={feedback.kind === "error" ? "alert" : "status"}
@@ -301,6 +421,7 @@ export function CategoryReviewQueueClient({
         <div className="space-y-3">
           {visibleItems.map((item) => {
             const statusMeta = getStatusBadge(item.status);
+            const appleHint = appleHints?.[item.mfId];
             const selection = getSelection(item);
             const groups = getCategoryGroups(taxonomy, item.type);
             const categoryNames = Array.from(groups.keys());
@@ -311,7 +432,7 @@ export function CategoryReviewQueueClient({
             if (!subCategoryNames.includes(selection.subCategory)) {
               subCategoryNames.unshift(selection.subCategory);
             }
-            const isBusy = submittingId === item.mfId;
+            const isBusy = submittingId === item.mfId || submittingId === "__bulk_apple__";
             const ruleUnlocked = !item.isOpaque || Boolean(opaqueRuleUnlocked[item.mfId]);
             const canPromoteRule =
               allowEditing && !isBusy && item.normalizedMerchant.length > 0 && ruleUnlocked;
@@ -331,6 +452,10 @@ export function CategoryReviewQueueClient({
                           {item.date}
                         </span>
                         <Badge variant={statusMeta.variant}>{statusMeta.label}</Badge>
+                        {appleHint?.matched && <Badge variant="success">Apple領収書突合</Badge>}
+                        {appleHint && !appleHint.matched && (
+                          <Badge variant="outline">Apple領収書なし</Badge>
+                        )}
                         {item.confidence !== null && !item.isOpaque && (
                           <span className="inline-flex items-center gap-1 rounded bg-muted px-2 py-0.5 text-xs font-medium text-foreground tabular-nums">
                             <Sparkles className="h-3 w-3 text-primary" />
@@ -367,6 +492,91 @@ export function CategoryReviewQueueClient({
                       />
                     </div>
                   </div>
+
+                  {/* Apple receipt match hint + 1-click resolution */}
+                  {appleHint?.matched && (
+                    <div className="space-y-2 rounded-lg border border-primary/30 bg-accent/40 p-3 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
+                          <Mail className="h-3.5 w-3.5 text-primary" />
+                          Apple 領収書ヒント（{appleHint.receiptDate}
+                          {appleHint.dayDiff !== undefined && appleHint.dayDiff !== 0
+                            ? `・${appleHint.dayDiff > 0 ? `+${appleHint.dayDiff}` : appleHint.dayDiff}日`
+                            : "・同日"}
+                          ）
+                        </span>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="default"
+                          disabled={!allowEditing || isBusy}
+                          onClick={() =>
+                            submitResolution(
+                              item,
+                              "transaction",
+                              {
+                                category: appleHint.recommendedCategory,
+                                subCategory: appleHint.recommendedSubCategory,
+                              },
+                              `Apple領収書: ${appleHint.items.map((entry) => entry.app).join(" / ")}`,
+                            )
+                          }
+                          className="h-auto min-h-9 whitespace-normal"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          {appleHint.recommendedCategory} / {appleHint.recommendedSubCategory}{" "}
+                          で確定
+                        </Button>
+                      </div>
+                      <ul className="space-y-1 text-foreground">
+                        {appleHint.items.map((entry, idx) => (
+                          <li key={idx} className="flex flex-wrap justify-between gap-2">
+                            <span>
+                              <strong>{entry.app}</strong>
+                              {entry.plan && (
+                                <span className="ml-1.5 text-muted-foreground">{entry.plan}</span>
+                              )}
+                            </span>
+                            {entry.amountYen !== undefined && appleHint.items.length > 1 && (
+                              <span className="tabular-nums text-muted-foreground">
+                                {entry.amountYen.toLocaleString("ja-JP")}円
+                              </span>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {/* Unmatched Apple quick fallback */}
+                  {appleHint && !appleHint.matched && allowEditing && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/60 px-3 py-2 text-xs">
+                      <span className="text-muted-foreground">
+                        一致する Apple 領収書メールが見つかりませんでした（±3日・金額一致なし）。
+                      </span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={isBusy}
+                        onClick={() =>
+                          submitResolution(
+                            item,
+                            "transaction",
+                            {
+                              category: appleHint.recommendedCategory,
+                              subCategory: appleHint.recommendedSubCategory,
+                            },
+                            "Apple領収書未突合のためフォールバック分類",
+                          )
+                        }
+                        className="h-auto min-h-9"
+                      >
+                        <Check className="h-3.5 w-3.5 text-primary" />
+                        {appleHint.recommendedCategory} / {appleHint.recommendedSubCategory} で確定
+                      </Button>
+                    </div>
+                  )}
 
                   {/* Opaque retailer guidance */}
                   {item.isOpaque && (

@@ -377,3 +377,249 @@ it.each([
     ],
   });
 });
+
+it("excludes work reimbursements from card totals and clusters and separates explicit special expenses", () => {
+  const transactions: Transaction[] = [
+    tx,
+    {
+      ...tx,
+      mfId: "tx-special-1",
+      date: "2025-01-04",
+      merchant: "AMAZON.CO.JP",
+      amount: 1500,
+      tags: "教養 書籍",
+    },
+    {
+      ...tx,
+      mfId: "tx-special-2",
+      date: "2025-01-17",
+      merchant: "Rail Station",
+      amount: 2200,
+      tags: "交通費 電車",
+    },
+    {
+      ...tx,
+      mfId: "tx-reimburse",
+      accountId: 82,
+      date: "2025-01-13",
+      merchant: "ＰＡＹＰＡＬ　＊ＢＯＯＫＩＮＧ　ＡＭＡＺＯＮ",
+      amount: 1800,
+      tags: "その他 雑費",
+    },
+    {
+      ...tx,
+      mfId: "tx-personal-normal",
+      accountId: 82,
+      date: "2025-01-15",
+      merchant: "Local Shop",
+      amount: 500,
+      tags: "食費",
+    },
+  ];
+  const result = summarize({
+    ...input,
+    transactions,
+    budget: {
+      ...budget,
+      transaction_adjustments: [
+        {
+          action: "exclude",
+          mf_id: "tx-reimburse",
+          account: 82,
+          date: "2025-01-13",
+          merchant: "PAYPAL *BOOKING",
+          amount: 1800,
+          label: "出張立替",
+        },
+        {
+          action: "special",
+          mf_id: "tx-special-1",
+          account: 81,
+          label: "家電（特別費）",
+        },
+        {
+          action: "special",
+          account: 81,
+          date: "2025-01-17",
+          merchant: "rail station",
+          amount: 2200,
+          label: "小旅行（特別費）",
+        },
+      ],
+    },
+  });
+  expect(result.family).toMatchObject({
+    ordinary: 111,
+    special: 3700,
+    balance: 9999 - 111 - 350,
+    excludedTotal: 0,
+  });
+  expect(result.family.specialItems).toEqual([
+    { date: "2025-01-04", label: "家電（特別費）", merchant: "AMAZON.CO.JP", amount: 1500 },
+    { date: "2025-01-17", label: "小旅行（特別費）", merchant: "Rail Station", amount: 2200 },
+  ]);
+  expect(result.personal).toMatchObject({
+    spent: 500,
+    excludedTotal: 1800,
+    balance: 8888 - 500 - 455,
+  });
+  expect(result.personal.excludedItems).toEqual([
+    {
+      date: "2025-01-13",
+      label: "出張立替",
+      merchant: "ＰＡＹＰＡＬ　＊ＢＯＯＫＩＮＧ　ＡＭＡＺＯＮ",
+      amount: 1800,
+    },
+  ]);
+  // Excluded transaction must not be counted in 3-card clusters
+  expect(result.clusters.find((c) => c.key === "amazon")).toMatchObject({
+    amount: 1611,
+    count: 2,
+  });
+  expect(
+    budgetSchema.safeParse({
+      ...budget,
+      transaction_adjustments: [{ action: "exclude", label: "empty matcher" }],
+    }).success,
+  ).toBe(false);
+});
+
+it("sorts debt balances by priority, keeps separate category last, and deduplicates PayPay installment alias", () => {
+  const result = summarize({
+    ...input,
+    now: new Date("2025-12-27T10:00:00+09:00"),
+    loans: {
+      reported_on: "2025-09-12",
+      items: [{ name: "Loan A", balance: 9999, minimum_payment: 300, due_day: 27 }],
+      paypay_balances: {
+        reported_on: "2025-09-13",
+        items: [
+          { name: "Revo", kind: "revolving", balance: 8888 },
+          { name: "Inst", kind: "installment", balance: 7777 },
+        ],
+      },
+    },
+    statements: [
+      { ...statement, date: "2025-11-20", due: "2025-12-28", method: "installment", future: 1500 },
+    ],
+    budget: {
+      ...budget,
+      balances: [
+        { name: "PayPay分割繰越", amount: 1500, as_of: "2025-12-14", category: "separate" },
+        { name: "Loan C", amount: 4000, as_of: "2025-12-06", priority: 3, apr: 18 },
+        { name: "Loan A", amount: 1000, as_of: "2025-12-25", priority: 1, apr: 15 },
+        { name: "Loan B", amount: 2000, as_of: "2025-09-12", priority: 2, apr: 13 },
+        { name: "PayPayリボ", amount: 3000, as_of: "2025-09-13", priority: 3, apr: 18 },
+      ],
+      debits: [
+        { name: "PayPay", amount: 3200, date: "2025-12-28", status: "confirmed" },
+        { name: "Loan A", amount: 300, date: "2025-12-28", status: "confirmed" },
+        { name: "PayPay", amount: 440, date: "2026-01-27", status: "estimated" },
+        { name: "Partner", amount: 1800, date: "2026-01-25", status: "estimated" },
+      ],
+    },
+  });
+  expect(result.commitments.balances.map((b) => b.name)).toEqual([
+    "Loan A",
+    "Loan B",
+    "Loan C",
+    "PayPayリボ",
+    "PayPay分割繰越",
+  ]);
+  expect(result.commitments.debtTotals).toEqual({
+    total: 11500,
+    priority: 10000,
+    separate: 1500,
+  });
+  expect(result.commitments.total).toBe(3500);
+  expect(result.commitments.nextMonth).toEqual({
+    month: "2026-01",
+    total: 2240,
+    due: [
+      { name: "Partner", amount: 1800, date: "2026-01-25", status: "estimated" },
+      { name: "PayPay", amount: 440, date: "2026-01-27", status: "estimated" },
+    ],
+  });
+});
+
+it("handles API-suspended bank account without stale balance confusion and supports manual balance and defense fund", () => {
+  const staleStatuses = [
+    ...input.statuses.slice(0, 2),
+    {
+      id: 83,
+      name: "Bank A",
+      status: "error",
+      updated: "2025-01-14T21:00:00",
+      totalAssets: 12345,
+    },
+  ];
+  const suspendedNoManual = summarize({
+    ...input,
+    statuses: staleStatuses,
+    budget: {
+      ...budget,
+      account_overrides: [
+        {
+          account: 83,
+          api_suspended: true,
+          suspended_since: "2025-01-15",
+          reason: "API suspended",
+        },
+      ],
+      defense_fund: {
+        target: 24000,
+        current: 15500,
+        as_of: "2025-01-20",
+        note: "post-payment estimate",
+      },
+    },
+  });
+  expect(suspendedNoManual.urgent).toBe(false);
+  expect(suspendedNoManual.apiSuspendedCount).toBe(1);
+  expect(suspendedNoManual.bank).toMatchObject({
+    accountId: 83,
+    name: "Bank A",
+    apiSuspended: true,
+    mfBalance: 12345,
+    manualBalance: null,
+    effectiveBalance: null,
+  });
+  expect(suspendedNoManual.defenseFund).toEqual({
+    target: 24000,
+    current: 15500,
+    remaining: 8500,
+    progressPct: 65,
+    asOf: "2025-01-20",
+    note: "post-payment estimate",
+  });
+
+  const suspendedWithManual = summarize({
+    ...input,
+    statuses: staleStatuses,
+    budget: {
+      ...budget,
+      debits: [{ name: "Bill A", amount: 3000, date: "2025-01-28" }],
+      account_overrides: [
+        {
+          account: 83,
+          api_suspended: true,
+          suspended_since: "2025-01-15",
+          manual_balance: 20000,
+          manual_balance_as_of: "2025-01-20",
+        },
+      ],
+      defense_fund: { target: 24000 },
+    },
+  });
+  expect(suspendedWithManual.bank).toMatchObject({
+    manualBalance: 20000,
+    effectiveBalance: 20000,
+  });
+  expect(suspendedWithManual.defenseFund).toMatchObject({
+    target: 24000,
+    current: 17000,
+    remaining: 7000,
+    progressPct: 71,
+    asOf: "2025-01-20",
+  });
+});

@@ -64,3 +64,38 @@ export const UnknownId: Story = {
     totalAssets: 0,
   },
 };
+
+export const ApiSuspended: Story = {
+  name: "API停止中（古い残高）",
+  args: {
+    mfId: "bank001",
+    name: "サンプルネット銀行",
+    type: "手動",
+    status: "error",
+    lastUpdated: "2025-04-14T21:00:00",
+    totalAssets: 12345,
+    override: {
+      apiSuspended: true,
+      suspendedSince: "2025-04-15",
+      reason: "銀行側の都合によりAPI連携停止中",
+    },
+  },
+};
+
+export const ApiSuspendedWithManualBalance: Story = {
+  name: "API停止中（手動残高上書き）",
+  args: {
+    mfId: "bank002",
+    name: "サンプルネット銀行",
+    type: "手動",
+    status: "error",
+    lastUpdated: "2025-04-14T21:00:00",
+    totalAssets: 12345,
+    override: {
+      apiSuspended: true,
+      suspendedSince: "2025-04-15",
+      manualBalance: 250000,
+      manualBalanceAsOf: "2025-04-25",
+    },
+  },
+};

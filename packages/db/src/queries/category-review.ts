@@ -68,6 +68,7 @@ const DEFAULT_EXPENSE_TAXONOMY: readonly CategoryTaxonomyOption[] = [
   { category: "日用品", subCategory: "日用品" },
   { category: "日用品", subCategory: "ドラッグストア" },
   { category: "通信費", subCategory: "情報サービス" },
+  { category: "デジタル", subCategory: "アプリ課金" },
   { category: "通信費", subCategory: "携帯電話" },
   { category: "通信費", subCategory: "インターネット" },
   { category: "通信費", subCategory: "放送視聴料" },
@@ -402,6 +403,17 @@ export async function resolveCategoryReviewTransaction(
   db: Db = getDb(),
 ) {
   return upsertTransactionCategoryOverride(db, input);
+}
+
+export async function resolveCategoryReviewTransactionsBulk(
+  inputs: ReadonlyArray<UpsertTransactionCategoryOverrideInput>,
+  db: Db = getDb(),
+) {
+  const results = [];
+  for (const input of inputs) {
+    results.push(await upsertTransactionCategoryOverride(db, input));
+  }
+  return results;
 }
 
 export async function resolveCategoryReviewMerchantRule(

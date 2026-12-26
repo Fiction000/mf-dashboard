@@ -1,6 +1,7 @@
 import {
   resolveCategoryReviewMerchantRule,
   resolveCategoryReviewTransaction,
+  resolveCategoryReviewTransactionsBulk,
 } from "@mf-dashboard/db/queries/category-review";
 import { normalizeMerchantKey } from "@mf-dashboard/db/shared/merchant-normalization";
 import { revalidatePath } from "next/cache";
@@ -16,6 +17,14 @@ const resolveTransactionSchema = z.object({
   note: z.string().trim().max(500).optional(),
 });
 
+const resolveBulkTransactionsSchema = z.object({
+  mode: z.literal("bulk_transaction"),
+  mfIds: z.array(z.string().trim().min(1).max(128)).min(1).max(200),
+  category: z.string().trim().min(1).max(64),
+  subCategory: z.string().trim().min(1).max(64),
+  note: z.string().trim().max(500).optional(),
+});
+
 const resolveMerchantRuleSchema = z.object({
   mode: z.literal("merchant_rule"),
   normalizedMerchant: z.string().trim().min(1).max(256),
@@ -26,6 +35,7 @@ const resolveMerchantRuleSchema = z.object({
 
 const resolveRequestSchema = z.discriminatedUnion("mode", [
   resolveTransactionSchema,
+  resolveBulkTransactionsSchema,
   resolveMerchantRuleSchema,
 ]);
 
@@ -70,6 +80,23 @@ export async function POST(request: Request) {
     });
     revalidatePath("/", "layout");
     return NextResponse.json({ mode: "transaction", override }, { status: 200 });
+  }
+
+  if (data.mode === "bulk_transaction") {
+    const uniqueIds = Array.from(new Set(data.mfIds));
+    const overrides = await resolveCategoryReviewTransactionsBulk(
+      uniqueIds.map((mfId) => ({
+        mfId,
+        category: data.category,
+        subCategory: data.subCategory,
+        note: data.note,
+      })),
+    );
+    revalidatePath("/", "layout");
+    return NextResponse.json(
+      { mode: "bulk_transaction", count: overrides.length, overrides },
+      { status: 200 },
+    );
   }
 
   const normalizedKey = normalizeMerchantKey(data.normalizedMerchant);

@@ -2,6 +2,7 @@ import type { KnipConfig } from "knip";
 
 const config: KnipConfig = {
   ignoreDependencies: ["@puppeteer/browsers", "playwright"],
+  ignoreBinaries: ["gog"],
   workspaces: {
     "apps/crawler": {
       ignore: ["src/hooks/helpers.ts"],

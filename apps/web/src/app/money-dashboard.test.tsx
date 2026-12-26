@@ -122,3 +122,83 @@ it("shows the unavailable warning if summarization fails", () => {
   });
   expect(renderToStaticMarkup(<MoneyDashboard />)).toContain("残額は未確認です");
 });
+
+it("renders API-suspended bank badge, defense fund progress, priority debt list, and next month debits", () => {
+  const path = join(dir, "rich.db");
+  vi.mocked(getDbPath).mockReturnValue(path);
+  const fixture = new DatabaseSync(path);
+  try {
+    fixture.exec(`
+      CREATE TABLE accounts(id, name, is_active);
+      CREATE TABLE account_statuses(account_id, status, last_updated, total_assets, error_message);
+      CREATE TABLE transaction_category_overrides(mf_id, category, sub_category, note);
+      CREATE TABLE merchant_category_rules(id, match_type, pattern, tx_type, category, sub_category, priority, enabled);
+      CREATE TABLE merchant_ai_classifications(normalized_merchant, tx_type, category, sub_category, status, is_opaque);
+      CREATE TABLE transactions(date, account_id, type, amount, mf_id, description, category, sub_category, is_transfer, is_excluded_from_calculation);
+      INSERT INTO accounts VALUES (83, 'Bank A', 1), (81, 'Family Card', 1), (82, 'Personal Card', 1);
+      INSERT INTO account_statuses VALUES
+        (83, 'error', '2025-01-14T21:00:00', 12345, '一時停止中'),
+        (81, 'ok', date('now','+9 hours'), 0, NULL),
+        (82, 'ok', date('now','+9 hours'), 0, NULL);
+    `);
+  } finally {
+    fixture.close();
+  }
+  const now = new Date();
+  const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tokyo" }).format(now);
+  const [y, m] = today.split("-").map(Number);
+  const nextMonth = new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 7);
+  writeFileSync(
+    join(dir, "budget.json"),
+    JSON.stringify({
+      schema_version: 1,
+      family: {
+        account: 81,
+        cap: 9999,
+        buffer: 350,
+        special_threshold: 20001,
+        special_tags: ["特別費"],
+        large_purchase_tags: ["旅行"],
+      },
+      personal: {
+        account: 82,
+        cap: 8888,
+        insurance: 455,
+        keywords: ["保険"],
+      },
+      paypay_cap: 7777,
+      clusters: { digital: 3333, convenience: 555, visits: 4 },
+      bank_account: 83,
+      balances: [
+        { name: "Loan A", amount: 100000, as_of: today, priority: 1, apr: 15 },
+        { name: "PayPay分割繰越", amount: 15000, as_of: today, category: "separate" },
+      ],
+      debits: [{ name: "Next Bill", amount: 4400, date: `${nextMonth}-27`, status: "estimated" }],
+      account_overrides: [
+        {
+          account: 83,
+          api_suspended: true,
+          suspended_since: "2025-01-15",
+          reason: "銀行都合でAPI停止中",
+        },
+      ],
+      defense_fund: { target: 50000, current: 32500, as_of: today, note: "第1段階目標" },
+    }),
+  );
+  const html = renderToStaticMarkup(<MoneyDashboard />);
+  expect(html).toContain("API停止中");
+  expect(html).toContain("12,345円");
+  expect(html).toContain("生活防衛資金の進捗");
+  expect(html).toContain("65%");
+  expect(html).toContain("借入残高・返済優先順");
+  expect(html).toContain("優先1");
+  expect(html).toContain("別枠");
+  expect(html).toContain(`${nextMonth} の引き落とし見込み`);
+  expect(html).toContain("見込み");
+  expect(html).not.toContain("48時間");
+
+  const overrides = money.readAccountOverrides();
+  expect(overrides.get(83)?.api_suspended).toBe(true);
+  vi.stubEnv("DEMO_MODE", "true");
+  expect(money.readAccountOverrides().size).toBe(0);
+});

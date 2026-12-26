@@ -119,3 +119,64 @@ export const ReadOnlyDemo: Story = {
     allowEditing: false,
   },
 };
+
+export const WithAppleHints: Story = {
+  name: "Apple領収書ヒント付き",
+  args: {
+    initialItems: [
+      {
+        mfId: "demo-apple-matched",
+        date: "2026-12-02",
+        amount: 1500,
+        type: "expense",
+        description: "ＡＰＰＬＥ　ＣＯＭ　ＢＩＬＬ",
+        normalizedMerchant: "apple com bill",
+        accountName: "Card A",
+        rawCategory: "通信費",
+        rawSubCategory: "その他通信費",
+        status: "opaque",
+        isOpaque: true,
+        confidence: 1,
+        topCandidates: [],
+        merchantTransactionCount: 2,
+      },
+      {
+        mfId: "demo-apple-unmatched",
+        date: "2026-08-15",
+        amount: 480,
+        type: "expense",
+        description: "ＡＰＰＬＥ　ＣＯＭ　ＢＩＬＬ",
+        normalizedMerchant: "apple com bill",
+        accountName: "Card A",
+        rawCategory: "通信費",
+        rawSubCategory: "その他通信費",
+        status: "opaque",
+        isOpaque: true,
+        confidence: 1,
+        topCandidates: [],
+        merchantTransactionCount: 2,
+      },
+    ],
+    taxonomy: {
+      ...sampleTaxonomy,
+      expense: [...sampleTaxonomy.expense, { category: "デジタル", subCategory: "アプリ課金" }],
+    },
+    appleHints: {
+      "demo-apple-matched": {
+        matched: true,
+        receiptDate: "2026-12-02",
+        dayDiff: 0,
+        items: [{ app: "Sample Cloud Notes", plan: "年額プラン", amountYen: 1500 }],
+        recommendedCategory: "通信費",
+        recommendedSubCategory: "情報サービス",
+      },
+      "demo-apple-unmatched": {
+        matched: false,
+        items: [],
+        recommendedCategory: "デジタル",
+        recommendedSubCategory: "アプリ課金",
+      },
+    },
+    allowEditing: true,
+  },
+};

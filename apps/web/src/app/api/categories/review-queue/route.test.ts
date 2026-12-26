@@ -1,5 +1,8 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { CategoryReviewQueueResult } from "@mf-dashboard/db/queries/category-review";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const getQueueMock =
   vi.fn<(options?: { groupId?: string }) => Promise<CategoryReviewQueueResult>>();
@@ -61,6 +64,9 @@ const sampleQueue: CategoryReviewQueueResult = {
 beforeEach(() => {
   vi.clearAllMocks();
 });
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 describe("GET /api/categories/review-queue", () => {
   it("returns all review queue items, counts, and taxonomy", async () => {
@@ -99,5 +105,57 @@ describe("GET /api/categories/review-queue", () => {
 
     expect(response.status).toBe(400);
     expect(getQueueMock).not.toHaveBeenCalled();
+  });
+
+  it("attaches Apple receipt hints to APPLE COM BILL items when cache is configured", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "apple-receipts-"));
+    try {
+      const cachePath = join(dir, "apple-receipts.json");
+      writeFileSync(
+        cachePath,
+        JSON.stringify({
+          schema_version: 1,
+          updated_at: "2026-12-27T00:00:00Z",
+          receipts: [
+            {
+              id: "r-1",
+              date: "2026-12-09",
+              total_yen: 480,
+              items: [{ app: "radiko", plan: "エリアフリー", amount_yen: 480 }],
+            },
+          ],
+        }),
+      );
+      vi.stubEnv("DEMO_MODE", "false");
+      vi.stubEnv("APPLE_RECEIPTS_JSON_PATH", cachePath);
+      getQueueMock.mockResolvedValue({
+        ...sampleQueue,
+        items: [
+          {
+            ...sampleQueue.items[1]!,
+            mfId: "tx-apple",
+            date: "2026-12-10",
+            amount: 480,
+            description: "ＡＰＰＬＥ　ＣＯＭ　ＢＩＬＬ",
+            normalizedMerchant: "apple com bill",
+          },
+        ],
+      });
+
+      const response = await GET(new Request("http://localhost/api/categories/review-queue"));
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as {
+        items: Array<{
+          mfId: string;
+          appleHint?: { matched: boolean; recommendedCategory: string };
+        }>;
+      };
+      expect(body.items[0]?.appleHint).toMatchObject({
+        matched: true,
+        recommendedCategory: "趣味・娯楽",
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

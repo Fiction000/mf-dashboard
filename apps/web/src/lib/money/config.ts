@@ -3,6 +3,63 @@ import { z } from "zod";
 const yen = z.number().int().nonnegative();
 const words = z.array(z.string().trim().min(1)).min(1);
 const date = z.iso.date();
+
+const balanceSchema = z.object({
+  name: z.string().trim().min(1),
+  amount: yen,
+  as_of: date,
+  priority: z.number().int().positive().optional(),
+  apr: z.number().nonnegative().max(100).optional(),
+  category: z.enum(["priority", "separate"]).optional(),
+  note: z.string().trim().min(1).optional(),
+});
+
+const debitSchema = z.object({
+  name: z.string().trim().min(1),
+  amount: yen,
+  date,
+  status: z.enum(["confirmed", "estimated"]).optional(),
+  note: z.string().trim().min(1).optional(),
+});
+
+const additionSchema = z.object({
+  month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
+  count: yen,
+  note: z.string().trim().min(1).optional(),
+});
+
+const transactionAdjustmentSchema = z
+  .object({
+    action: z.enum(["exclude", "special"]),
+    mf_id: z.string().trim().min(1).optional(),
+    account: z.number().int().positive().optional(),
+    date: date.optional(),
+    merchant: z.string().trim().min(1).optional(),
+    amount: yen.optional(),
+    label: z.string().trim().min(1),
+  })
+  .refine(
+    (item) => Boolean(item.mf_id || item.date || item.merchant || item.amount !== undefined),
+    { message: "Adjustment requires at least one matcher" },
+  );
+
+const accountOverrideSchema = z.object({
+  account: z.number().int().positive(),
+  api_suspended: z.boolean().default(false),
+  suspended_since: date.optional(),
+  reason: z.string().trim().min(1).optional(),
+  manual_balance: yen.optional(),
+  manual_balance_as_of: date.optional(),
+  manual_balance_note: z.string().trim().min(1).optional(),
+});
+
+const defenseFundSchema = z.object({
+  target: yen,
+  current: yen.optional(),
+  as_of: date.optional(),
+  note: z.string().trim().min(1).optional(),
+});
+
 export const budgetSchema = z.object({
   schema_version: z.literal(1),
   family: z.object({
@@ -29,13 +86,17 @@ export const budgetSchema = z.object({
     grocery: yen.optional(),
   }),
   bank_account: z.number().int().positive().optional(),
-  balances: z.array(z.object({ name: z.string(), amount: yen, as_of: date })).default([]),
-  debits: z.array(z.object({ name: z.string(), amount: yen, date })).default([]),
-  additions: z
-    .array(z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/), count: yen }))
-    .default([]),
+  balances: z.array(balanceSchema).default([]),
+  debits: z.array(debitSchema).default([]),
+  additions: z.array(additionSchema).default([]),
+  transaction_adjustments: z.array(transactionAdjustmentSchema).default([]),
+  account_overrides: z.array(accountOverrideSchema).default([]),
+  defense_fund: defenseFundSchema.optional(),
 });
+
 export type Budget = z.infer<typeof budgetSchema>;
+export type TransactionAdjustment = z.infer<typeof transactionAdjustmentSchema>;
+export type AccountOverride = z.infer<typeof accountOverrideSchema>;
 
 export function markdownBudget(text: string) {
   const section = text.split(/^## 確定済みの月予算.*$/m)[1]?.split(/^## /m)[0];

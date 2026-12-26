@@ -2,7 +2,7 @@
 
 import type { getAccountsGroupedByCategory } from "@mf-dashboard/db";
 import { useState } from "react";
-import { AccountCard } from "../../components/info/account-card";
+import { AccountCard, type AccountCardOverride } from "../../components/info/account-card";
 import { Switch } from "../../components/ui/switch";
 
 type GroupedAccounts = Awaited<ReturnType<typeof getAccountsGroupedByCategory>>;
@@ -10,6 +10,7 @@ type GroupedAccounts = Awaited<ReturnType<typeof getAccountsGroupedByCategory>>;
 interface AccountListClientProps {
   groupedAccounts: GroupedAccounts;
   groupId?: string;
+  overrides?: Record<number, AccountCardOverride>;
 }
 
 export function countSuspended(groupedAccounts: GroupedAccounts): number {
@@ -25,7 +26,7 @@ export function filterSuspended(groupedAccounts: GroupedAccounts): GroupedAccoun
     .filter((group) => group.accounts.length > 0);
 }
 
-export function AccountListClient({ groupedAccounts, groupId }: AccountListClientProps) {
+export function AccountListClient({ groupedAccounts, groupId, overrides }: AccountListClientProps) {
   const [showSuspended, setShowSuspended] = useState(false);
 
   const suspendedCount = countSuspended(groupedAccounts);
@@ -66,6 +67,7 @@ export function AccountListClient({ groupedAccounts, groupId }: AccountListClien
                     lastUpdated={account.lastUpdated}
                     totalAssets={account.totalAssets}
                     groupId={groupId}
+                    override={overrides?.[account.id]}
                   />
                 ))}
               </div>
