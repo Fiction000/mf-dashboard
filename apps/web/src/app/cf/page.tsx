@@ -9,6 +9,7 @@ import { TransactionStats } from "../../components/info/transaction-stats";
 import { TransactionTable } from "../../components/info/transaction-table/transaction-table";
 import { PageLayout } from "../../components/layout/page-layout";
 import { AmountDisplay } from "../../components/ui/amount-display";
+import { formatCurrency } from "../../lib/format";
 import { CFTabProvider, CFTabSelector, CFTabContent } from "./_components/cf-tabs";
 
 export const metadata: Metadata = {
@@ -47,6 +48,10 @@ export async function CFContent({ groupId }: { groupId?: string }) {
         .map(([year, summaries]) => {
           const yearIncome = summaries.reduce((sum, s) => sum + s.totalIncome, 0);
           const yearExpense = summaries.reduce((sum, s) => sum + s.totalExpense, 0);
+          const yearExcludedTransferExpense = summaries.reduce(
+            (sum, s) => sum + (s.excludedTransferExpense ?? 0),
+            0,
+          );
           const yearBalance = yearIncome - yearExpense;
 
           return (
@@ -66,6 +71,11 @@ export async function CFContent({ groupId }: { groupId?: string }) {
                   <p className="mt-1">
                     <AmountDisplay amount={yearExpense} type="expense" size="2xl" weight="bold" />
                   </p>
+                  {yearExcludedTransferExpense > 0 && (
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      振替除外: {formatCurrency(yearExcludedTransferExpense)}
+                    </p>
+                  )}
                 </div>
                 <div className="bg-card border border-border rounded-xl p-4">
                   <p className="text-sm text-muted-foreground">累計収支</p>
@@ -85,6 +95,7 @@ export async function CFContent({ groupId }: { groupId?: string }) {
                     month={summary.month}
                     totalIncome={summary.totalIncome}
                     totalExpense={summary.totalExpense}
+                    excludedTransferExpense={summary.excludedTransferExpense}
                     href={`${cfPath}/${summary.month}/`}
                   />
                 ))}

@@ -142,6 +142,33 @@ describe("filterTransactions", () => {
     expect(result).toHaveLength(1);
     expect(result[0].category).toBe("食費");
   });
+
+  it("treats expense transactions with effective category 振替 as transfer type in filters", () => {
+    const withEffectiveTransfer: Transaction[] = [
+      ...transactions,
+      createTransaction({
+        id: 5,
+        category: "振替",
+        subCategory: "カード返済・口座移動",
+        description: "口座振替 PayPayカード",
+        type: "expense",
+        isTransfer: false,
+        accountName: "銀行A",
+      }),
+    ];
+
+    const onlyExpenses = filterTransactions(withEffectiveTransfer, {
+      ...emptyFilters,
+      types: ["expense"],
+    });
+    expect(onlyExpenses.map((t) => t.id)).toEqual([1, 2]);
+
+    const onlyTransfers = filterTransactions(withEffectiveTransfer, {
+      ...emptyFilters,
+      types: ["transfer"],
+    });
+    expect(onlyTransfers.map((t) => t.id)).toEqual([4, 5]);
+  });
 });
 
 describe("filterTransactionsByYear", () => {

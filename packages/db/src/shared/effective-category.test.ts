@@ -1,6 +1,8 @@
 import { describe, expect, test } from "vitest";
 import {
   createCategoryResolutionContext,
+  isEffectiveTransfer,
+  isTransferCategory,
   resolveEffectiveCategory,
   type ResolvableTransaction,
 } from "./effective-category";
@@ -238,5 +240,79 @@ describe("resolveEffectiveCategory", () => {
       subCategory: null,
       source: "raw",
     });
+  });
+
+  test("resolves 振替 rules and allows per-transaction override to keep rent as 住宅", () => {
+    const context = createCategoryResolutionContext({
+      overrides: [{ mfId: "tx-rent", category: "住宅", subCategory: "家賃・地代" }],
+      rules: [
+        {
+          id: 1,
+          matchType: "exact_normalized",
+          pattern: "振込*user b",
+          txType: "any",
+          category: "振替",
+          subCategory: "家族精算",
+          priority: 1000,
+          enabled: true,
+        },
+        {
+          id: 2,
+          matchType: "regex",
+          pattern: "^口座振替\\s+paypayカ-ド",
+          txType: "expense",
+          category: "振替",
+          subCategory: "カード返済・口座移動",
+          priority: 130,
+          enabled: true,
+        },
+      ],
+      aiClassifications: [],
+    });
+
+    const cardRepayment = makeTx({
+      mfId: "tx-card-repay",
+      description: "口座振替 PayPayカード",
+      category: "未分類",
+    });
+    const resolvedRepayment = resolveEffectiveCategory(cardRepayment, context);
+    expect(resolvedRepayment).toEqual({
+      category: "振替",
+      subCategory: "カード返済・口座移動",
+      source: "rule",
+    });
+    expect(isTransferCategory(resolvedRepayment.category)).toBe(true);
+    expect(isEffectiveTransfer({ ...cardRepayment, category: resolvedRepayment.category })).toBe(
+      true,
+    );
+
+    const settlement = makeTx({
+      mfId: "tx-settlement",
+      description: "振込*User B",
+      category: "未分類",
+    });
+    const resolvedSettlement = resolveEffectiveCategory(settlement, context);
+    expect(resolvedSettlement).toEqual({
+      category: "振替",
+      subCategory: "家族精算",
+      source: "rule",
+    });
+    expect(isEffectiveTransfer({ ...settlement, category: resolvedSettlement.category })).toBe(
+      true,
+    );
+
+    // Per-transaction override keeps rent as 住宅 even when a 振替 rule matches the same payee
+    const rent = makeTx({
+      mfId: "tx-rent",
+      description: "振込*User B",
+      category: "未分類",
+    });
+    const resolvedRent = resolveEffectiveCategory(rent, context);
+    expect(resolvedRent).toEqual({
+      category: "住宅",
+      subCategory: "家賃・地代",
+      source: "override",
+    });
+    expect(isEffectiveTransfer({ ...rent, category: resolvedRent.category })).toBe(false);
   });
 });

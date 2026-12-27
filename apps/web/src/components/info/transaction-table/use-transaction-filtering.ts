@@ -1,3 +1,4 @@
+import { isEffectiveTransfer, isTransferCategory } from "@mf-dashboard/meta/categories";
 import { useMemo, useState } from "react";
 import {
   countBy,
@@ -37,11 +38,22 @@ function computeTransactionKpi(transactions: Transaction[]): TransactionKpi {
   let totalIncome = 0;
   let totalExpense = 0;
   let count = 0;
+  let excludedTransferExpense = 0;
+  let excludedTransferCount = 0;
   const expenseAmounts: number[] = [];
 
   for (const t of transactions) {
     // 計算対象外のトランザクションはKPIから除外
     if (t.isExcludedFromCalculation) continue;
+
+    // 元の振替および実効カテゴリ「振替」は実収支KPIから自動除外
+    if (isEffectiveTransfer(t)) {
+      if (!t.isTransfer && t.type === "expense" && isTransferCategory(t.category)) {
+        excludedTransferExpense += t.amount;
+        excludedTransferCount++;
+      }
+      continue;
+    }
 
     if (t.type === "income") {
       totalIncome += t.amount;
@@ -68,6 +80,8 @@ function computeTransactionKpi(transactions: Transaction[]): TransactionKpi {
     balance: totalIncome - totalExpense,
     count,
     medianExpense,
+    excludedTransferExpense,
+    excludedTransferCount,
   };
 }
 

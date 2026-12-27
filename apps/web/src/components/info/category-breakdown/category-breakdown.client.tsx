@@ -13,12 +13,19 @@ import { CategoryAccordion } from "./category-accordion";
 import type { CategoryData, SubCategoryData } from "./types";
 import { useCategoryExpansion } from "./use-category-expansion";
 
+export interface ExcludedTransferSummary {
+  total: number;
+  count: number;
+  subCategories: SubCategoryData[];
+}
+
 interface CategoryBreakdownClientProps {
   title: string;
   icon?: LucideIcon;
   data: CategoryData[];
   type: "income" | "expense";
   prevAmountByCategory?: Record<string, number>;
+  excludedTransfers?: ExcludedTransferSummary;
 }
 
 export function CategoryBreakdownClient({
@@ -27,6 +34,7 @@ export function CategoryBreakdownClient({
   data,
   type,
   prevAmountByCategory,
+  excludedTransfers,
 }: CategoryBreakdownClientProps) {
   const { toggleCategory, toggleSubCategory, isCategoryExpanded, isSubCategoryExpanded } =
     useCategoryExpansion();
@@ -155,6 +163,39 @@ export function CategoryBreakdownClient({
             )}
           </div>
         </div>
+        {excludedTransfers && excludedTransfers.total > 0 && (
+          <details className="mt-3 rounded-lg border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+            <summary className="cursor-pointer font-medium text-foreground">
+              振替として集計から除外: {formatCurrency(excludedTransfers.total)}（
+              {excludedTransfers.count}件）
+            </summary>
+            <div className="mt-2 space-y-2 border-t pt-2">
+              {excludedTransfers.subCategories.map((sub) => (
+                <div key={sub.subCategory} className="space-y-1">
+                  <div className="flex items-center justify-between font-medium text-foreground">
+                    <span>{sub.subCategory}</span>
+                    <span className="tabular-nums text-transfer">{formatCurrency(sub.amount)}</span>
+                  </div>
+                  <ul className="space-y-0.5 pl-3">
+                    {sub.transactions.map((tx, idx) => (
+                      <li
+                        key={`${tx.date}-${tx.description}-${idx}`}
+                        className="flex items-center justify-between gap-2"
+                      >
+                        <span className="truncate">
+                          {formatDateShort(tx.date)} {tx.description}
+                        </span>
+                        <span className="shrink-0 tabular-nums text-transfer">
+                          {formatCurrency(tx.amount)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
+          </details>
+        )}
       </CardContent>
     </Card>
   );

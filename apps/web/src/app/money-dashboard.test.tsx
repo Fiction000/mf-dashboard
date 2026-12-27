@@ -202,3 +202,43 @@ it("renders API-suspended bank badge, defense fund progress, priority debt list,
   vi.stubEnv("DEMO_MODE", "true");
   expect(money.readAccountOverrides().size).toBe(0);
 });
+
+it("excludes rule-classified 振替 expenses from budgets and displays a transparent exclusion note", () => {
+  const path = join(dir, "transfer.db");
+  vi.mocked(getDbPath).mockReturnValue(path);
+  const fixture = new DatabaseSync(path);
+  try {
+    fixture.exec(`
+      CREATE TABLE accounts(id, name, is_active);
+      CREATE TABLE account_statuses(account_id, status, last_updated, total_assets, error_message);
+      CREATE TABLE transaction_category_overrides(mf_id, category, sub_category, note);
+      CREATE TABLE merchant_category_rules(id, match_type, pattern, tx_type, category, sub_category, priority, enabled);
+      CREATE TABLE merchant_ai_classifications(normalized_merchant, tx_type, category, sub_category, status, is_opaque);
+      CREATE TABLE transactions(date, account_id, type, amount, mf_id, description, category, sub_category, is_transfer, is_excluded_from_calculation);
+      INSERT INTO accounts VALUES (83, 'Bank A', 1), (81, 'Family Card', 1), (82, 'Personal Card', 1);
+      INSERT INTO account_statuses VALUES
+        (83, 'ok', date('now','+9 hours'), 100000, NULL),
+        (81, 'ok', date('now','+9 hours'), 0, NULL),
+        (82, 'ok', date('now','+9 hours'), 0, NULL);
+      INSERT INTO merchant_category_rules VALUES
+        (1, 'regex', '^口座振替\\s+paypayカ-ド', 'expense', '振替', 'カード返済・口座移動', 130, 1);
+      INSERT INTO transactions VALUES
+        (date('now','+9 hours'), 81, 'expense', 1000, 'tx-1', 'Supermarket A', '食費', '食料品', 0, 0),
+        (date('now','+9 hours'), 81, 'expense', 40000, 'tx-2', '口座振替 PayPayカード', '現金・カード', 'カード引き落とし', 0, 0);
+    `);
+  } finally {
+    fixture.close();
+  }
+
+  const data = money.readMoney();
+  expect(data?.family.ordinary).toBe(1000);
+  expect(data?.transferExcluded).toMatchObject({
+    total: 40000,
+    count: 1,
+  });
+
+  const html = renderToStaticMarkup(<MoneyDashboard />);
+  expect(html).toContain("振替カテゴリとして今月の実支出から除外");
+  expect(html).toContain("40,000円");
+  expect(html).toContain("口座振替 PayPayカード");
+});

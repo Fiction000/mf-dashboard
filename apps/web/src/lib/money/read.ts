@@ -94,6 +94,8 @@ function moneyForward(db: DatabaseSync) {
     const effective = resolveEffectiveCategory(tx, context);
     return {
       ...tx,
+      category: effective.category ?? tx.category,
+      subCategory: effective.subCategory ?? tx.subCategory,
       merchant: tx.description,
       date: String(row.date),
       amount: Number(row.amount),

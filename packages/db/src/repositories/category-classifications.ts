@@ -268,21 +268,26 @@ export async function upsertSeedMerchantCategoryRules(
 
 export interface UpsertUserMerchantCategoryRuleInput {
   normalizedMerchant: string;
-  txType: "expense" | "income";
+  matchType?: "exact_normalized" | "regex";
+  txType: MerchantRuleTxType;
   category: string;
   subCategory: string;
   priority?: number;
 }
 
 /**
- * Upsert a high-priority user-promoted exact_normalized rule (`source = 'user'`, default priority 1000).
- * Converges on repeat or revised promotions for the same `(pattern, txType)` without duplicating rows.
+ * Upsert a high-priority user-promoted merchant rule (`source = 'user'`, default priority 1000).
+ * Converges on repeat or revised promotions for the same `(matchType, pattern, txType)` without duplicating rows.
  */
 export async function upsertUserMerchantCategoryRule(
   db: DbExecutor,
   input: UpsertUserMerchantCategoryRuleInput,
 ) {
-  const pattern = normalizeMerchantKey(input.normalizedMerchant);
+  const matchType = input.matchType ?? "exact_normalized";
+  const pattern =
+    matchType === "regex"
+      ? input.normalizedMerchant.trim()
+      : normalizeMerchantKey(input.normalizedMerchant);
   const priority = input.priority ?? 1000;
 
   const existing = await db
@@ -291,7 +296,7 @@ export async function upsertUserMerchantCategoryRule(
     .where(
       and(
         eq(schema.merchantCategoryRules.source, "user"),
-        eq(schema.merchantCategoryRules.matchType, "exact_normalized"),
+        eq(schema.merchantCategoryRules.matchType, matchType),
         eq(schema.merchantCategoryRules.pattern, pattern),
         eq(schema.merchantCategoryRules.txType, input.txType),
       ),
@@ -310,7 +315,7 @@ export async function upsertUserMerchantCategoryRule(
   }
 
   return createMerchantCategoryRule(db, {
-    matchType: "exact_normalized",
+    matchType,
     pattern,
     txType: input.txType,
     category: input.category,

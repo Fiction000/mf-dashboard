@@ -1,6 +1,8 @@
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { getDb, type Db, schema } from "../index";
 import {
+  deleteMerchantCategoryRule,
+  listMerchantCategoryRules,
   upsertTransactionCategoryOverride,
   upsertUserMerchantCategoryRule,
   type UpsertTransactionCategoryOverrideInput,
@@ -9,6 +11,8 @@ import {
 import {
   loadCategoryResolutionContext,
   resolveEffectiveCategory,
+  TRANSFER_CATEGORY_NAME,
+  TRANSFER_SUBCATEGORIES,
 } from "../shared/effective-category";
 import { getAccountIdsForGroup, resolveGroupId } from "../shared/group-filter";
 import { normalizeMerchantKey } from "../shared/merchant-normalization";
@@ -61,6 +65,13 @@ export interface CategoryReviewQueueResult {
   taxonomy: CategoryTaxonomyByType;
 }
 
+const TRANSFER_TAXONOMY: readonly CategoryTaxonomyOption[] = TRANSFER_SUBCATEGORIES.map(
+  (subCategory) => ({
+    category: TRANSFER_CATEGORY_NAME,
+    subCategory,
+  }),
+);
+
 const DEFAULT_EXPENSE_TAXONOMY: readonly CategoryTaxonomyOption[] = [
   { category: "食費", subCategory: "食料品" },
   { category: "食費", subCategory: "外食" },
@@ -102,6 +113,7 @@ const DEFAULT_EXPENSE_TAXONOMY: readonly CategoryTaxonomyOption[] = [
   { category: "税・社会保障", subCategory: "その他税・社会保障" },
   { category: "現金・カード", subCategory: "ATM引き出し" },
   { category: "その他", subCategory: "雑費" },
+  ...TRANSFER_TAXONOMY,
 ];
 
 const DEFAULT_INCOME_TAXONOMY: readonly CategoryTaxonomyOption[] = [
@@ -110,6 +122,7 @@ const DEFAULT_INCOME_TAXONOMY: readonly CategoryTaxonomyOption[] = [
   { category: "収入", subCategory: "利息" },
   { category: "収入", subCategory: "配当金" },
   { category: "収入", subCategory: "その他入金" },
+  ...TRANSFER_TAXONOMY,
 ];
 
 const STATUS_PRIORITY: Record<ReviewQueueStatus, number> = {
@@ -421,4 +434,13 @@ export async function resolveCategoryReviewMerchantRule(
   db: Db = getDb(),
 ) {
   return upsertUserMerchantCategoryRule(db, input);
+}
+
+export async function listCategoryReviewUserRules(db: Db = getDb()) {
+  const rules = await listMerchantCategoryRules(db);
+  return rules.filter((rule) => rule.source === "user");
+}
+
+export async function deleteCategoryReviewMerchantRule(id: number, db: Db = getDb()) {
+  return deleteMerchantCategoryRule(db, id);
 }

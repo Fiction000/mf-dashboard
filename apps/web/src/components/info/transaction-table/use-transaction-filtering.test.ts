@@ -253,6 +253,49 @@ describe("useTransactionFiltering", () => {
       expect(result.current.kpi.totalExpense).toBe(1000);
       expect(result.current.kpi.count).toBe(1);
     });
+
+    it("実効カテゴリが振替のトランザクションは実支出KPIから除外され除外額が記録される", () => {
+      const transactions = [
+        createTransaction({ id: 1, category: "食費", type: "expense", amount: 1200 }),
+        createTransaction({
+          id: 2,
+          category: "振替",
+          subCategory: "カード返済・口座移動",
+          description: "口座振替 PayPayカード",
+          type: "expense",
+          amount: 45000,
+          isTransfer: false,
+        }),
+        createTransaction({
+          id: 3,
+          category: "振替",
+          subCategory: "家族精算",
+          description: "ことら送金 User B",
+          type: "expense",
+          amount: 15000,
+          isTransfer: false,
+        }),
+        createTransaction({
+          id: 4,
+          category: "振替",
+          subCategory: "カード返済・口座移動",
+          description: "振込*User A",
+          type: "income",
+          amount: 50000,
+          isTransfer: false,
+        }),
+      ];
+      const { result } = renderHook(() =>
+        useTransactionFiltering({ ...defaultOptions, transactions }),
+      );
+
+      expect(result.current.kpi.totalIncome).toBe(0);
+      expect(result.current.kpi.totalExpense).toBe(1200);
+      expect(result.current.kpi.medianExpense).toBe(1200);
+      expect(result.current.kpi.count).toBe(1);
+      expect(result.current.kpi.excludedTransferExpense).toBe(60000);
+      expect(result.current.kpi.excludedTransferCount).toBe(2);
+    });
   });
 
   describe("検索フィルタ", () => {

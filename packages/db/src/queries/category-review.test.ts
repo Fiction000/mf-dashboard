@@ -7,8 +7,10 @@ import {
 } from "../repositories/category-classifications";
 import { closeTestDb, createTestDb, createTestGroup, resetTestDb } from "../test-helpers";
 import {
+  deleteCategoryReviewMerchantRule,
   getCategoryReviewQueue,
   getCategoryReviewQueueCount,
+  listCategoryReviewUserRules,
   parseTopCandidatesFromProbabilitiesJson,
   resolveCategoryReviewMerchantRule,
   resolveCategoryReviewTransaction,
@@ -314,5 +316,46 @@ describe("category-review query", () => {
     expect(userRules).toHaveLength(1);
     expect(userRules[0]?.subCategory).toBe("カフェ");
     expect(seedRules).toHaveLength(2);
+  });
+
+  test("includes 振替 taxonomy options and supports regex/any user transfer rule CRUD", async () => {
+    const queue = await getCategoryReviewQueue({ groupId }, db);
+    expect(queue.taxonomy.expense).toEqual(
+      expect.arrayContaining([
+        { category: "振替", subCategory: "カード返済・口座移動" },
+        { category: "振替", subCategory: "家族精算" },
+        { category: "振替", subCategory: "その他振替" },
+      ]),
+    );
+    expect(queue.taxonomy.income).toEqual(
+      expect.arrayContaining([
+        { category: "振替", subCategory: "カード返済・口座移動" },
+        { category: "振替", subCategory: "家族精算" },
+        { category: "振替", subCategory: "その他振替" },
+      ]),
+    );
+
+    const rule = await resolveCategoryReviewMerchantRule(
+      {
+        normalizedMerchant: "^(?:振込\\*|ことら送金\\s+)user a$",
+        matchType: "regex",
+        txType: "any",
+        category: "振替",
+        subCategory: "カード返済・口座移動",
+      },
+      db,
+    );
+    expect(rule).toMatchObject({
+      matchType: "regex",
+      txType: "any",
+      category: "振替",
+      subCategory: "カード返済・口座移動",
+      source: "user",
+    });
+
+    const userRules = await listCategoryReviewUserRules(db);
+    expect(userRules).toHaveLength(1);
+    expect(await deleteCategoryReviewMerchantRule(rule.id, db)).toBe(true);
+    expect(await listCategoryReviewUserRules(db)).toHaveLength(0);
   });
 });

@@ -1,7 +1,8 @@
 import { getLatestMonthlySummary } from "@mf-dashboard/db";
 import { getTransactionsByMonth } from "@mf-dashboard/db";
+import { isEffectiveTransfer } from "@mf-dashboard/meta/categories";
 import { Calendar } from "lucide-react";
-import { formatDateShort } from "../../lib/format";
+import { formatCurrency, formatDateShort } from "../../lib/format";
 import { AmountDisplay } from "../ui/amount-display";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
 import { EmptyState } from "../ui/empty-state";
@@ -19,9 +20,9 @@ export async function MonthlyBalanceCard({ className, groupId }: MonthlyBalanceC
     return <EmptyState icon={Calendar} title="今月の収支" />;
   }
 
-  const { totalIncome, totalExpense, netIncome } = summary;
+  const { totalIncome, totalExpense, netIncome, excludedTransferExpense = 0 } = summary;
   const recentTransactions = (await getTransactionsByMonth(summary.month, groupId))
-    .filter((t) => !t.isTransfer && !t.isExcludedFromCalculation)
+    .filter((t) => !isEffectiveTransfer(t) && !t.isExcludedFromCalculation)
     .slice(0, 3);
 
   const basePath = groupId ? `/${groupId}/cf` : "/cf";
@@ -44,6 +45,14 @@ export async function MonthlyBalanceCard({ className, groupId }: MonthlyBalanceC
           <MetricLabel title="収支" />
           <AmountDisplay amount={netIncome} type="balance" size="sm" weight="bold" />
         </div>
+        {excludedTransferExpense > 0 && (
+          <div className="flex justify-between text-xs text-muted-foreground pt-1">
+            <span>振替除外（支出外）</span>
+            <span className="tabular-nums text-transfer">
+              {formatCurrency(excludedTransferExpense)}
+            </span>
+          </div>
+        )}
         {recentTransactions.length > 0 && (
           <div className="pt-3 mt-2 space-y-4">
             <p className="text-sm font-bold">最近の収入・支出</p>

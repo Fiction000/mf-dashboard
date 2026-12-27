@@ -45,6 +45,11 @@ export const ASSET_CATEGORIES = [
   "ポイント",
 ] as const;
 
+/** 振替カテゴリ（アプリ側の実効分類で実支出から除外する） */
+export const TRANSFER_CATEGORY = "振替" as const;
+
+export const TRANSFER_SUBCATEGORIES = ["カード返済・口座移動", "家族精算", "その他振替"] as const;
+
 /** 全大項目（収入+支出） */
 export const ALL_LARGE_CATEGORIES: readonly LargeCategory[] = [
   ...INCOME_LARGE_CATEGORIES,
@@ -68,6 +73,85 @@ export const LARGE_CATEGORY_ID_BY_NAME: Record<string, number> = Object.fromEntr
 export type IncomeCategoryName = (typeof INCOME_LARGE_CATEGORIES)[number]["name"];
 export type ExpenseCategoryName = (typeof EXPENSE_LARGE_CATEGORIES)[number]["name"];
 export type AssetCategoryName = (typeof ASSET_CATEGORIES)[number];
+export type TransferCategoryName = typeof TRANSFER_CATEGORY;
+export type TransferSubCategoryName = (typeof TRANSFER_SUBCATEGORIES)[number];
 
-/** 全カテゴリ名（収入+支出+資産） */
-export type CategoryName = IncomeCategoryName | ExpenseCategoryName | AssetCategoryName;
+/** 全カテゴリ名（収入+支出+資産+振替） */
+export type CategoryName =
+  | IncomeCategoryName
+  | ExpenseCategoryName
+  | AssetCategoryName
+  | TransferCategoryName;
+
+// ============================================================================
+// 振替カテゴリ判定ヘルパー（ブラウザ・サーバー共用）
+// ============================================================================
+
+export function isTransferCategory(category: string | null | undefined): boolean {
+  return category?.trim() === TRANSFER_CATEGORY;
+}
+
+export function isEffectiveTransfer(tx: {
+  isTransfer?: boolean | null;
+  type?: string | null;
+  category?: string | null;
+}): boolean {
+  return Boolean(tx.isTransfer || tx.type === "transfer" || isTransferCategory(tx.category));
+}
+
+const DASH_VARIANT_PATTERN = /[\uFF0D\u30FC\u2212\u2010-\u2015\uFE63\uFF70]/g;
+
+function normalizeDescriptorForTransferCheck(description: string | null | undefined): string {
+  return (description ?? "")
+    .normalize("NFKC")
+    .replace(DASH_VARIANT_PATTERN, "-")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const TRANSFER_LIKE_DESCRIPTOR_PATTERNS: readonly RegExp[] = [
+  /振込/,
+  /フリコミ/,
+  /ふりこみ/,
+  /^ct[\s-]/,
+  /ことら|コトラ/,
+  /送金/,
+  /^フリカエ(?:\s|$)/,
+  /^口座振替/,
+  /^atm(?:\s|$)/,
+  /^カ-ド引(?:き)?落(?:とし)?/,
+  /^クレジット引(?:き)?落(?:とし)?/,
+  /^自振(?:\s|$)/,
+  /^ライフカ-ド\s*\(カ/,
+];
+
+const CARD_OR_ACCOUNT_TRANSFER_PATTERNS: readonly RegExp[] = [
+  /^口座振替/,
+  /^フリカエ(?:\s|$)/,
+  /^atm(?:\s|$)/,
+  /カ-ド|クレジット|メルペイ|paypay|セゾン|ライフカ-ド|オリコ|ジャックス|エポス|楽天kc/,
+];
+
+export function isTransferLikeDescription(description: string | null | undefined): boolean {
+  const normalized = normalizeDescriptorForTransferCheck(description);
+  if (!normalized) return false;
+  return TRANSFER_LIKE_DESCRIPTOR_PATTERNS.some((pattern) => pattern.test(normalized));
+}
+
+export function suggestTransferSubCategory(
+  description: string | null | undefined,
+  currentCategory?: string | null,
+): TransferSubCategoryName {
+  const normalized = normalizeDescriptorForTransferCheck(description);
+  if (normalized && CARD_OR_ACCOUNT_TRANSFER_PATTERNS.some((pattern) => pattern.test(normalized))) {
+    return "カード返済・口座移動";
+  }
+  if (currentCategory === "住宅" || (normalized && /ことら|コトラ/.test(normalized))) {
+    return "家族精算";
+  }
+  if (normalized && (/^ct[\s-]/.test(normalized) || /振込|フリコミ|ふりこみ/.test(normalized))) {
+    return "カード返済・口座移動";
+  }
+  return "その他振替";
+}

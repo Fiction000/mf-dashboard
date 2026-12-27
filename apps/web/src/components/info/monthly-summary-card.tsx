@@ -1,4 +1,4 @@
-import { getShortMonth } from "../../lib/format";
+import { formatCurrency, getShortMonth } from "../../lib/format";
 import { AmountDisplay } from "../ui/amount-display";
 import { Card, CardContent } from "../ui/card";
 import { MetricLabel } from "../ui/metric-label";
@@ -7,6 +7,7 @@ interface MonthlySummaryCardProps {
   month: string;
   totalIncome: number;
   totalExpense: number;
+  excludedTransferExpense?: number;
   href?: string;
 }
 
@@ -14,6 +15,7 @@ export function MonthlySummaryCard({
   month,
   totalIncome,
   totalExpense,
+  excludedTransferExpense = 0,
   href,
 }: MonthlySummaryCardProps) {
   const balance = totalIncome - totalExpense;
@@ -55,6 +57,14 @@ export function MonthlySummaryCard({
             <MetricLabel title="支出" />
             <AmountDisplay amount={totalExpense} type="expense" size="sm" />
           </div>
+          {excludedTransferExpense > 0 && (
+            <div className="flex justify-between text-xs text-muted-foreground">
+              <span>振替除外</span>
+              <span className="tabular-nums text-transfer">
+                {formatCurrency(excludedTransferExpense)}
+              </span>
+            </div>
+          )}
         </div>
       </CardContent>
     </Card>

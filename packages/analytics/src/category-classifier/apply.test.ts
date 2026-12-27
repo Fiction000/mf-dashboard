@@ -353,4 +353,43 @@ describe("applyCategoryClassifications", () => {
     expect(forced.apiCalls).toBe(2);
     expect(forced.cachedSkipped).toBe(0);
   });
+
+  it("upserts local userRules for personal transfer patterns with zero Gemini egress", async () => {
+    await insertSampleTransactions();
+    const fetchMock = vi.fn<FetchLike>(async () => makeDecisionResponse("食費/カフェ", 0.91));
+
+    const summary = await applyCategoryClassifications({
+      db,
+      skipMigrate: true,
+      enableTier2: false,
+      userRules: [
+        {
+          normalizedMerchant: "振込 User A",
+          txType: "any",
+          category: "振替",
+          subCategory: "カード返済・口座移動",
+        },
+        {
+          normalizedMerchant: "ことら送金 User B",
+          txType: "any",
+          category: "振替",
+          subCategory: "家族精算",
+        },
+      ],
+      fetchImpl: fetchMock,
+    });
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(summary.piiSentToGeminiCount).toBe(0);
+    expect(summary.tier1RuleMatched).toBe(3); // 7-Eleven + 2 userRules
+
+    const userRules = (await listMerchantCategoryRules(db)).filter((r) => r.source === "user");
+    expect(userRules).toHaveLength(2);
+    expect(userRules.map((r) => [r.pattern, r.category, r.subCategory])).toEqual(
+      expect.arrayContaining([
+        ["振込 user a", "振替", "カード返済・口座移動"],
+        ["ことら送金 user b", "振替", "家族精算"],
+      ]),
+    );
+  });
 });

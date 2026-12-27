@@ -24,6 +24,7 @@ export function MoneyDashboard() {
     subscriptions,
     bank,
     defenseFund,
+    transferExcluded,
   } = data;
   const renewalRows = subscriptions?.map((item, i) => (
     <li key={i} className="space-y-1 py-3 text-sm">
@@ -363,6 +364,24 @@ export function MoneyDashboard() {
       </div>
       <div className="space-y-1">
         <h2 className="text-lg font-bold">資産と収支</h2>
+        {transferExcluded && transferExcluded.total > 0 && (
+          <details className="rounded-lg border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+            <summary className="cursor-pointer font-medium text-foreground">
+              振替カテゴリとして今月の実支出から除外: {yen(transferExcluded.total)}（
+              {transferExcluded.count}件）
+            </summary>
+            <ul className="mt-2 space-y-1 border-t pt-2">
+              {transferExcluded.items.map((item, idx) => (
+                <li key={idx} className="flex flex-wrap justify-between gap-2">
+                  <span>
+                    {shortDate(item.date)} [{item.label}] {item.merchant}
+                  </span>
+                  <span className="tabular-nums text-transfer">{yen(item.amount)}</span>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
         {bank?.apiSuspended && bank.mfBalance !== null && (
           <p className="text-xs text-muted-foreground">
             ※ 下の MF 資産集計には {bank.name ?? `口座${bank.accountId}`} のAPI停止前残高（

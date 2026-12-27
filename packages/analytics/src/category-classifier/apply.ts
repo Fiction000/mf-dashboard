@@ -5,7 +5,9 @@ import {
   listNonTransferTransactionsForClassification,
   upsertMerchantAiClassification,
   upsertSeedMerchantCategoryRules,
+  upsertUserMerchantCategoryRule,
   type UpsertSeedRulesSummary,
+  type UpsertUserMerchantCategoryRuleInput,
 } from "@mf-dashboard/db/repository/category-classifications";
 import {
   classifyMerchantWithGeminiDecisions,
@@ -39,6 +41,8 @@ export interface ApplyCategoryClassificationsOptions {
   skipMigrate?: boolean;
   /** Override curated seed rules (defaults to CURATED_MERCHANT_RULES). */
   seedRules?: readonly DeterministicMerchantRule[];
+  /** Optional local-only user rules upserted with `source = 'user'` (never committed to git). */
+  userRules?: readonly UpsertUserMerchantCategoryRuleInput[];
   /** Paid Tier Gemini API key (in-memory only; never logged). */
   apiKey?: string;
   /** Must be true (or GEMINI_DECISIONS_PAID_TIER=true) whenever uncached Tier 2 calls are needed. */
@@ -178,7 +182,24 @@ export async function applyCategoryClassifications(
       safeListExistingAi(db),
     ]);
 
-    const effectiveRules = buildEffectiveRules(dbRules, seedRules);
+    const mergedSeedAndInputRules: DeterministicMerchantRule[] = [
+      ...(options.userRules ?? []).map((rule, idx) => ({
+        id: `input-user-${idx}`,
+        matchType: rule.matchType ?? ("exact_normalized" as const),
+        pattern:
+          rule.matchType === "regex"
+            ? rule.normalizedMerchant.trim()
+            : rule.normalizedMerchant.normalize("NFKC").toLowerCase().trim(),
+        txType: rule.txType,
+        category: rule.category,
+        subCategory: rule.subCategory,
+        priority: rule.priority ?? 1000,
+        source: "user" as const,
+        reason: "local:user-rules",
+      })),
+      ...seedRules,
+    ];
+    const effectiveRules = buildEffectiveRules(dbRules, mergedSeedAndInputRules);
     const cachedAiByKey = new Map(
       existingAiRows.map((row) => [makeMerchantKey(row.normalizedMerchant, row.txType), row]),
     );
@@ -332,6 +353,10 @@ export async function applyCategoryClassifications(
           enabled: true,
         })),
       );
+
+      for (const userRule of options.userRules ?? []) {
+        await upsertUserMerchantCategoryRule(db, userRule);
+      }
 
       for (const item of opaqueToPersist) {
         await upsertMerchantAiClassification(db, {
