@@ -365,7 +365,8 @@ describe("CategoryReviewQueueClient", () => {
 
   it("offers 1-click transfer and housing quick actions on remittance items and manages transfer rules", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
-      const body = JSON.parse(String(init?.body ?? "{}")) as { mode?: string };
+      const rawBody = typeof init?.body === "string" ? init.body : "{}";
+      const body = JSON.parse(rawBody) as { mode?: string };
       if (body.mode === "merchant_rule") {
         return new Response(
           JSON.stringify({
