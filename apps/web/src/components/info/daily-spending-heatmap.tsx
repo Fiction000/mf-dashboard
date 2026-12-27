@@ -1,4 +1,5 @@
 import { getTransactionsByMonth } from "@mf-dashboard/db";
+import { isEffectiveTransfer } from "@mf-dashboard/meta/categories";
 import { parseMonthString } from "../../lib/calendar";
 import { DailySpendingHeatmapClient } from "./daily-spending-heatmap.client";
 
@@ -10,10 +11,10 @@ interface DailySpendingHeatmapProps {
 export async function DailySpendingHeatmap({ month, groupId }: DailySpendingHeatmapProps) {
   const transactions = await getTransactionsByMonth(month, groupId);
 
-  // Group expense amounts by date (exclude transfers)
+  // Group expense amounts by date (exclude raw transfers, effective 振替, and excluded rows)
   const dailyMap = new Map<string, number>();
   for (const tx of transactions) {
-    if (tx.type === "expense" && !tx.isTransfer) {
+    if (tx.type === "expense" && !isEffectiveTransfer(tx) && !tx.isExcludedFromCalculation) {
       dailyMap.set(tx.date, (dailyMap.get(tx.date) ?? 0) + tx.amount);
     }
   }

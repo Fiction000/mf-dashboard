@@ -43,6 +43,8 @@ describe("Tier 0 merchant normalization & safety guards", () => {
       "ＣＴ　ユーザーＢ",
       "ことら送金 ユーザーC",
       "口座振替 DF サービス",
+      "フリカエ メルペイ",
+      "フリカエ ユーザーA",
       "ATM セブン銀行",
       "Account 1234-5678-9012",
       // 13 prefix/delimiter variants from security audit
@@ -119,5 +121,8 @@ describe("Tier 0 merchant normalization & safety guards", () => {
     expect(redactPiiDescription("コトラ ユーザーA")).toBe("[REDACTED: ことら送金]");
     expect(redactPiiDescription("口座振替 DF ユーザーA")).toBe("[REDACTED: 口座振替]");
     expect(redactPiiDescription("口座振替-ユーザーA")).toBe("[REDACTED: 口座振替]");
+    expect(redactPiiDescription("口座振替 PayPayカード")).toBe("口座振替 PayPayカード");
+    expect(redactPiiDescription("フリカエ メルペイ")).toBe("フリカエ メルペイ");
+    expect(redactPiiDescription("フリカエ ユーザーA")).toBe("[REDACTED: フリカエ]");
   });
 });

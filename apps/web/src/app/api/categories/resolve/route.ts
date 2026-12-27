@@ -1,4 +1,5 @@
 import {
+  deleteCategoryReviewMerchantRule,
   resolveCategoryReviewMerchantRule,
   resolveCategoryReviewTransaction,
   resolveCategoryReviewTransactionsBulk,
@@ -28,15 +29,22 @@ const resolveBulkTransactionsSchema = z.object({
 const resolveMerchantRuleSchema = z.object({
   mode: z.literal("merchant_rule"),
   normalizedMerchant: z.string().trim().min(1).max(256),
-  txType: z.enum(["expense", "income"]),
+  matchType: z.enum(["exact_normalized", "regex"]).optional(),
+  txType: z.enum(["expense", "income", "any"]),
   category: z.string().trim().min(1).max(64),
   subCategory: z.string().trim().min(1).max(64),
+});
+
+const deleteMerchantRuleSchema = z.object({
+  mode: z.literal("delete_rule"),
+  ruleId: z.number().int().positive(),
 });
 
 const resolveRequestSchema = z.discriminatedUnion("mode", [
   resolveTransactionSchema,
   resolveBulkTransactionsSchema,
   resolveMerchantRuleSchema,
+  deleteMerchantRuleSchema,
 ]);
 
 function validateMutationRequest(request: Request): NextResponse | null {
@@ -97,6 +105,33 @@ export async function POST(request: Request) {
       { mode: "bulk_transaction", count: overrides.length, overrides },
       { status: 200 },
     );
+  }
+
+  if (data.mode === "delete_rule") {
+    const deleted = await deleteCategoryReviewMerchantRule(data.ruleId);
+    revalidatePath("/", "layout");
+    return NextResponse.json(
+      { mode: "delete_rule", deleted, ruleId: data.ruleId },
+      { status: 200 },
+    );
+  }
+
+  const matchType = data.matchType ?? "exact_normalized";
+  if (matchType === "regex") {
+    try {
+      new RegExp(data.normalizedMerchant, "i");
+    } catch {
+      return NextResponse.json({ error: "invalid regex pattern" }, { status: 400 });
+    }
+    const rule = await resolveCategoryReviewMerchantRule({
+      normalizedMerchant: data.normalizedMerchant,
+      matchType: "regex",
+      txType: data.txType,
+      category: data.category,
+      subCategory: data.subCategory,
+    });
+    revalidatePath("/", "layout");
+    return NextResponse.json({ mode: "merchant_rule", rule }, { status: 200 });
   }
 
   const normalizedKey = normalizeMerchantKey(data.normalizedMerchant);

@@ -362,4 +362,134 @@ describe("CategoryReviewQueueClient", () => {
       }),
     );
   });
+
+  it("offers 1-click transfer and housing quick actions on remittance items and manages transfer rules", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      const rawBody = typeof init?.body === "string" ? init.body : "{}";
+      const body = JSON.parse(rawBody) as { mode?: string };
+      if (body.mode === "merchant_rule") {
+        return new Response(
+          JSON.stringify({
+            mode: "merchant_rule",
+            rule: {
+              id: 99,
+              matchType: "exact_normalized",
+              pattern: "ことら送金 user b",
+              txType: "any",
+              category: "振替",
+              subCategory: "家族精算",
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ mode: body.mode ?? "ok" }), { status: 200 });
+    });
+
+    const transferItems: CategoryReviewQueueItem[] = [
+      {
+        mfId: "tx-transfer-rent",
+        date: "2026-12-10",
+        amount: 100000,
+        type: "expense",
+        description: "振込*User B",
+        normalizedMerchant: "振込*user b",
+        accountName: "Bank A",
+        rawCategory: "未分類",
+        rawSubCategory: "未分類",
+        status: "abstained",
+        isOpaque: false,
+        confidence: null,
+        topCandidates: [],
+        merchantTransactionCount: 1,
+      },
+      {
+        mfId: "tx-transfer-repay",
+        date: "2026-12-09",
+        amount: 45000,
+        type: "expense",
+        description: "口座振替 PayPayカード",
+        normalizedMerchant: "口座振替 paypayカ-ド",
+        accountName: "Bank A",
+        rawCategory: "未分類",
+        rawSubCategory: "未分類",
+        status: "abstained",
+        isOpaque: false,
+        confidence: null,
+        topCandidates: [],
+        merchantTransactionCount: 1,
+      },
+    ];
+
+    render(
+      <CategoryReviewQueueClient
+        initialItems={transferItems}
+        taxonomy={{
+          expense: [
+            ...taxonomy.expense,
+            { category: "住宅", subCategory: "家賃・地代" },
+            { category: "振替", subCategory: "カード返済・口座移動" },
+            { category: "振替", subCategory: "家族精算" },
+            { category: "振替", subCategory: "その他振替" },
+          ],
+          income: [
+            ...taxonomy.income,
+            { category: "振替", subCategory: "カード返済・口座移動" },
+            { category: "振替", subCategory: "家族精算" },
+            { category: "振替", subCategory: "その他振替" },
+          ],
+        }}
+      />,
+    );
+
+    // Confirm rent transfer as 住宅 / 家賃・地代 in 1 click
+    const housingButtons = screen.getAllByRole("button", { name: /住宅 \/ 家賃・地代 で確定/ });
+    fireEvent.click(housingButtons[0]!);
+    await waitFor(() => expect(screen.queryByText("振込*User B")).toBeNull());
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/categories/resolve",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          mode: "transaction",
+          mfId: "tx-transfer-rent",
+          category: "住宅",
+          subCategory: "家賃・地代",
+        }),
+      }),
+    );
+
+    // Confirm card repayment as 振替 / カード返済・口座移動 in 1 click
+    fireEvent.click(screen.getByRole("button", { name: /振替 \/ カード返済・口座移動/ }));
+    await waitFor(() => expect(screen.queryByText("口座振替 PayPayカード")).toBeNull());
+
+    // Register a new 振替 rule via the rule management panel
+    fireEvent.change(screen.getByLabelText(/対象明細パターン/), {
+      target: { value: "ことら送金 User B" },
+    });
+    fireEvent.change(screen.getByLabelText("登録先中項目"), {
+      target: { value: "家族精算" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "ルールを追加" }));
+
+    await waitFor(() => expect(screen.getByText("ことら送金 user b")).toBeTruthy());
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "/api/categories/resolve",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          mode: "merchant_rule",
+          normalizedMerchant: "ことら送金 User B",
+          matchType: "exact_normalized",
+          txType: "any",
+          category: "振替",
+          subCategory: "家族精算",
+        }),
+      }),
+    );
+
+    // Delete the registered rule
+    fireEvent.click(screen.getByRole("button", { name: "ルール「ことら送金 user b」を削除" }));
+    await waitFor(() => expect(screen.queryByText("ことら送金 user b")).toBeNull());
+  });
 });

@@ -1,3 +1,4 @@
+import { isEffectiveTransfer } from "@mf-dashboard/meta/categories";
 import type { Transaction, SortColumn } from "../components/info/transaction-table/types";
 
 export function countBy<T>(items: T[], keyFn: (item: T) => string): Map<string, number> {
@@ -42,7 +43,8 @@ export function filterTransactions(
       return false;
     }
 
-    if (filters.types.length > 0 && !filters.types.includes(t.type)) {
+    const effectiveType = isEffectiveTransfer(t) ? "transfer" : t.type;
+    if (filters.types.length > 0 && !filters.types.includes(effectiveType)) {
       return false;
     }
 

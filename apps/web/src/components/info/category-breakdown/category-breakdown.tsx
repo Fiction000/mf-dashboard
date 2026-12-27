@@ -1,9 +1,14 @@
 import { getMonthlyCategoryTotals } from "@mf-dashboard/db";
 import { getTransactionsByMonth } from "@mf-dashboard/db";
+import { isEffectiveTransfer, isTransferCategory } from "@mf-dashboard/meta/categories";
 import { List } from "lucide-react";
 import { parseMonthString } from "../../../lib/calendar";
 import { EmptyState } from "../../ui/empty-state";
-import { CategoryBreakdownClient, type CategoryData } from "./category-breakdown.client";
+import {
+  CategoryBreakdownClient,
+  type CategoryData,
+  type ExcludedTransferSummary,
+} from "./category-breakdown.client";
 
 interface CategoryBreakdownProps {
   month: string;
@@ -36,10 +41,46 @@ export async function CategoryBreakdown({ month, type, groupId }: CategoryBreakd
     }
   }
 
-  // Filter transactions (exclude transfers and mf-grayout)
+  // Filter transactions (exclude raw transfers, effective 振替, and mf-grayout)
   const filteredTransactions = transactions.filter(
-    (tx) => !tx.isTransfer && !tx.isExcludedFromCalculation,
+    (tx) => !isEffectiveTransfer(tx) && !tx.isExcludedFromCalculation,
   );
+
+  // Collect app-level effective 振替 transactions for transparent exclusion notes
+  const excludedTransferTxs = transactions.filter(
+    (tx) =>
+      tx.type === type &&
+      !tx.isTransfer &&
+      !tx.isExcludedFromCalculation &&
+      isTransferCategory(tx.category),
+  );
+  const excludedTransferSubMap = excludedTransferTxs.reduce(
+    (acc, tx) => {
+      const sub = tx.subCategory || "その他振替";
+      if (!acc[sub]) acc[sub] = [];
+      acc[sub].push({
+        date: tx.date,
+        description: tx.description ?? "",
+        amount: tx.amount,
+      });
+      return acc;
+    },
+    {} as Record<string, Array<{ date: string; description: string; amount: number }>>,
+  );
+  const excludedTransfers: ExcludedTransferSummary | undefined =
+    excludedTransferTxs.length > 0
+      ? {
+          total: excludedTransferTxs.reduce((sum, tx) => sum + tx.amount, 0),
+          count: excludedTransferTxs.length,
+          subCategories: Object.entries(excludedTransferSubMap)
+            .map(([subCategory, txs]) => ({
+              subCategory,
+              amount: txs.reduce((sum, tx) => sum + tx.amount, 0),
+              transactions: txs.sort((a, b) => b.amount - a.amount),
+            }))
+            .sort((a, b) => b.amount - a.amount),
+        }
+      : undefined;
 
   // Build sub-category grouping: { "category:type" -> { subCategory -> transactions[] } }
   const subCategoryMap = filteredTransactions.reduce(
@@ -85,7 +126,7 @@ export async function CategoryBreakdown({ month, type, groupId }: CategoryBreakd
     }))
     .sort((a, b) => b.amount - a.amount);
 
-  if (data.length === 0) {
+  if (data.length === 0 && !excludedTransfers) {
     return <EmptyState icon={List} title={CONFIG[type].title} />;
   }
 
@@ -95,6 +136,7 @@ export async function CategoryBreakdown({ month, type, groupId }: CategoryBreakd
       data={data}
       type={type}
       prevAmountByCategory={prevAmountByCategory}
+      excludedTransfers={excludedTransfers}
     />
   );
 }

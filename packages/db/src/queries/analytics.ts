@@ -13,6 +13,7 @@ import {
   getLatestTotalAssets,
   getAssetBreakdownByCategory,
 } from "../index";
+import { isEffectiveTransfer } from "../shared/effective-category";
 import { resolveGroupId } from "../shared/group-filter";
 
 // ============================================================================
@@ -172,7 +173,9 @@ async function collectData(groupId: string, db: Db): Promise<CollectedData> {
 
   const currentMonth = getJstYearMonthKey();
   const transactions = transactionsRaw
-    .filter((t) => !t.isExcludedFromCalculation && t.date >= dateThreshold)
+    .filter(
+      (t) => !t.isExcludedFromCalculation && !isEffectiveTransfer(t) && t.date >= dateThreshold,
+    )
     .filter((t) => t.date.slice(0, 7) !== currentMonth)
     .map((t) => ({
       date: t.date,

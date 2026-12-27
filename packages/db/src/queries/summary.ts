@@ -2,6 +2,7 @@ import { getJstDateParts, getJstYearMonthKey } from "@mf-dashboard/date-utils";
 import { eq, and, like, sql, inArray, or, notInArray } from "drizzle-orm";
 import { getDb, type Db, schema } from "../index";
 import {
+  isEffectiveTransfer,
   loadCategoryResolutionContext,
   resolveEffectiveCategory,
 } from "../shared/effective-category";
@@ -312,8 +313,103 @@ export async function getDeduplicatedTransferExpense(
   return monthlyTotals;
 }
 
+export interface MonthlySummaryItem {
+  month: string;
+  totalIncome: number;
+  totalExpense: number;
+  netIncome: number;
+  excludedTransferExpense?: number;
+  excludedTransferIncome?: number;
+}
+
+export interface MonthlySummaryDetail {
+  month: string;
+  groupId: string;
+  totalIncome: number;
+  totalExpense: number;
+  netIncome: number;
+  excludedTransferExpense?: number;
+  excludedTransferIncome?: number;
+}
+
+interface RegularMonthlyTotals {
+  regularIncome: number;
+  regularExpense: number;
+  excludedTransferIncome: number;
+  excludedTransferExpense: number;
+}
+
+async function getRegularMonthlyTotalsMap(
+  db: Db,
+  accountIds: number[],
+  datePrefix?: string,
+): Promise<Map<string, RegularMonthlyTotals>> {
+  const [rows, categoryContext] = await Promise.all([
+    db
+      .select({
+        mfId: schema.transactions.mfId,
+        date: schema.transactions.date,
+        description: schema.transactions.description,
+        category: schema.transactions.category,
+        subCategory: schema.transactions.subCategory,
+        type: schema.transactions.type,
+        isTransfer: schema.transactions.isTransfer,
+        amount: schema.transactions.amount,
+      })
+      .from(schema.transactions)
+      .where(
+        and(
+          datePrefix ? like(schema.transactions.date, `${datePrefix}%`) : sql`1=1`,
+          buildGroupTransactionCondition(accountIds),
+        ),
+      )
+      .all(),
+    loadCategoryResolutionContext(db),
+  ]);
+
+  const totalsByMonth = new Map<string, RegularMonthlyTotals>();
+
+  for (const row of rows) {
+    if (!row.date) continue;
+    const month = row.date.substring(0, 7);
+    let bucket = totalsByMonth.get(month);
+    if (!bucket) {
+      bucket = {
+        regularIncome: 0,
+        regularExpense: 0,
+        excludedTransferIncome: 0,
+        excludedTransferExpense: 0,
+      };
+      totalsByMonth.set(month, bucket);
+    }
+
+    if (row.type !== "income" && row.type !== "expense") continue;
+
+    const resolved = resolveEffectiveCategory(row, categoryContext);
+    if (isEffectiveTransfer({ ...row, category: resolved.category })) {
+      if (row.type === "income") {
+        bucket.excludedTransferIncome += row.amount;
+      } else {
+        bucket.excludedTransferExpense += row.amount;
+      }
+      continue;
+    }
+
+    if (row.type === "income") {
+      bucket.regularIncome += row.amount;
+    } else {
+      bucket.regularExpense += row.amount;
+    }
+  }
+
+  return totalsByMonth;
+}
+
 // Get the latest monthly summary (dynamically calculated from transactions, filtered by group)
-export async function getLatestMonthlySummary(groupIdParam?: string, db: Db = getDb()) {
+export async function getLatestMonthlySummary(
+  groupIdParam?: string,
+  db: Db = getDb(),
+): Promise<MonthlySummaryItem | undefined> {
   const groupId = await resolveGroupId(db, groupIdParam);
   if (!groupId) return undefined;
 
@@ -327,7 +423,7 @@ export async function getLatestMonthlySummary(groupIdParam?: string, db: Db = ge
 export async function getMonthlySummaries(
   options?: { limit?: number; groupId?: string },
   db: Db = getDb(),
-) {
+): Promise<MonthlySummaryItem[]> {
   const groupId = await resolveGroupId(db, options?.groupId);
   if (!groupId) return [];
 
@@ -350,45 +446,32 @@ export async function getMonthlySummaries(
   const currentMonth = getJstYearMonthKey();
   const allMonths = generateMonthRange(oldestResult.month, currentMonth);
 
-  // 通常の収入/支出を集計
-  const regularResults = await db
-    .select({
-      month: sql<string>`substr(${schema.transactions.date}, 1, 7)`.as("month"),
-      regularIncome: buildRegularIncomeSum(),
-      totalExpense: buildExpenseSum(accountIds),
-    })
-    .from(schema.transactions)
-    .where(buildGroupTransactionCondition(accountIds))
-    .groupBy(sql`substr(${schema.transactions.date}, 1, 7)`)
-    .all();
-
-  // DB結果をMapに変換
-  const resultMap = new Map<string, { regularIncome: number; totalExpense: number }>();
-  for (const r of regularResults) {
-    resultMap.set(r.month, {
-      regularIncome: r.regularIncome || 0,
-      totalExpense: r.totalExpense || 0,
-    });
-  }
-
-  // 重複除外した振替収入を取得
-  const transferIncomeMap = await getDeduplicatedTransferIncome(db, accountIds);
-
-  // 重複除外した振替支出を取得
-  const transferExpenseMap = await getDeduplicatedTransferExpense(db, accountIds);
+  // 通常の収入/支出（実効カテゴリが「振替」の取引は自動除外）と重複除外した振替を集計
+  const [resultMap, transferIncomeMap, transferExpenseMap] = await Promise.all([
+    getRegularMonthlyTotalsMap(db, accountIds),
+    getDeduplicatedTransferIncome(db, accountIds),
+    getDeduplicatedTransferExpense(db, accountIds),
+  ]);
 
   // 全ての月に対してサマリーを生成（トランザクションがない月は0で埋める）
-  const summaries = allMonths.map((month) => {
-    const data = resultMap.get(month) || { regularIncome: 0, totalExpense: 0 };
+  const summaries: MonthlySummaryItem[] = allMonths.map((month) => {
+    const data = resultMap.get(month) ?? {
+      regularIncome: 0,
+      regularExpense: 0,
+      excludedTransferIncome: 0,
+      excludedTransferExpense: 0,
+    };
     const transferIncome = transferIncomeMap.get(month) || 0;
     const transferExpense = transferExpenseMap.get(month) || 0;
     const totalIncome = data.regularIncome + transferIncome;
-    const totalExpense = data.totalExpense + transferExpense;
+    const totalExpense = data.regularExpense + transferExpense;
     return {
       month,
       totalIncome,
       totalExpense,
       netIncome: totalIncome - totalExpense,
+      excludedTransferExpense: data.excludedTransferExpense,
+      excludedTransferIncome: data.excludedTransferIncome,
     };
   });
 
@@ -431,7 +514,7 @@ export async function getMonthlySummaryByMonth(
   month: string,
   groupIdParam?: string,
   db: Db = getDb(),
-) {
+): Promise<MonthlySummaryDetail | undefined> {
   const groupId = await resolveGroupId(db, groupIdParam);
   if (!groupId) return undefined;
 
@@ -439,29 +522,24 @@ export async function getMonthlySummaryByMonth(
   const accountIds = await getAccountIdsForGroup(db, groupId);
   if (accountIds.length === 0) return undefined;
 
-  // 通常の収入/支出を集計
-  const result = await db
-    .select({
-      regularIncome: buildRegularIncomeSum(),
-      totalExpense: buildExpenseSum(accountIds),
-    })
-    .from(schema.transactions)
-    .where(
-      and(like(schema.transactions.date, `${month}%`), buildGroupTransactionCondition(accountIds)),
-    )
-    .get();
+  // 通常の収入/支出（実効カテゴリが「振替」の取引は自動除外）と重複除外した振替を集計
+  const [totalsMap, transferIncomeMap, transferExpenseMap] = await Promise.all([
+    getRegularMonthlyTotalsMap(db, accountIds, month),
+    getDeduplicatedTransferIncome(db, accountIds, month),
+    getDeduplicatedTransferExpense(db, accountIds, month),
+  ]);
 
-  if (!result) return undefined;
-
-  // 重複除外した振替収入を取得
-  const transferIncomeMap = await getDeduplicatedTransferIncome(db, accountIds, month);
+  const data = totalsMap.get(month) ?? {
+    regularIncome: 0,
+    regularExpense: 0,
+    excludedTransferIncome: 0,
+    excludedTransferExpense: 0,
+  };
   const transferIncome = transferIncomeMap.get(month) || 0;
-  const totalIncome = (result.regularIncome || 0) + transferIncome;
+  const totalIncome = data.regularIncome + transferIncome;
 
-  // 重複除外した振替支出を取得
-  const transferExpenseMap = await getDeduplicatedTransferExpense(db, accountIds, month);
   const transferExpense = transferExpenseMap.get(month) || 0;
-  const totalExpense = (result.totalExpense || 0) + transferExpense;
+  const totalExpense = data.regularExpense + transferExpense;
 
   return {
     month,
@@ -469,6 +547,8 @@ export async function getMonthlySummaryByMonth(
     totalIncome,
     totalExpense,
     netIncome: totalIncome - totalExpense,
+    excludedTransferExpense: data.excludedTransferExpense,
+    excludedTransferIncome: data.excludedTransferIncome,
   };
 }
 
@@ -553,7 +633,11 @@ export async function getMonthlyCategoryTotals(
       effectiveCategory = classification === "income" ? "収入" : "支出";
       effectiveType = classification;
     } else {
-      effectiveCategory = resolveEffectiveCategory(r, categoryContext).category;
+      const resolved = resolveEffectiveCategory(r, categoryContext);
+      if (isEffectiveTransfer({ ...r, category: resolved.category })) {
+        continue;
+      }
+      effectiveCategory = resolved.category;
     }
 
     // Skip if category is still null (shouldn't happen after above logic)
@@ -612,46 +696,44 @@ export async function getYearToDateSummary(
     };
   }
 
-  // 通常の収入/支出を集計
-  const result = await db
-    .select({
-      regularIncome: buildRegularIncomeSum(),
-      totalExpense: buildExpenseSum(accountIds),
-      monthCount: sql<number>`count(distinct substr(${schema.transactions.date}, 1, 7))`.as(
-        "month_count",
-      ),
-    })
-    .from(schema.transactions)
-    .where(
-      and(
-        like(schema.transactions.date, `${yearPrefix}%`),
-        buildGroupTransactionCondition(accountIds),
-      ),
-    )
-    .get();
+  // 通常の収入/支出（実効カテゴリが「振替」の取引は自動除外）と重複除外した振替を集計
+  const [totalsMap, transferIncomeMap, transferExpenseMap] = await Promise.all([
+    getRegularMonthlyTotalsMap(db, accountIds, yearPrefix),
+    getDeduplicatedTransferIncome(db, accountIds, yearPrefix),
+    getDeduplicatedTransferExpense(db, accountIds, yearPrefix),
+  ]);
 
-  // 重複除外した振替収入を取得（年全体）
-  const transferIncomeMap = await getDeduplicatedTransferIncome(db, accountIds, yearPrefix);
+  let regularIncome = 0;
+  let regularExpense = 0;
+  let excludedTransferIncome = 0;
+  let excludedTransferExpense = 0;
+  for (const data of totalsMap.values()) {
+    regularIncome += data.regularIncome;
+    regularExpense += data.regularExpense;
+    excludedTransferIncome += data.excludedTransferIncome;
+    excludedTransferExpense += data.excludedTransferExpense;
+  }
+
   let transferIncome = 0;
   for (const amount of transferIncomeMap.values()) {
     transferIncome += amount;
   }
-  const totalIncome = (result?.regularIncome || 0) + transferIncome;
+  const totalIncome = regularIncome + transferIncome;
 
-  // 重複除外した振替支出を取得（年全体）
-  const transferExpenseMap = await getDeduplicatedTransferExpense(db, accountIds, yearPrefix);
   let transferExpense = 0;
   for (const amount of transferExpenseMap.values()) {
     transferExpense += amount;
   }
-  const totalExpense = (result?.totalExpense || 0) + transferExpense;
+  const totalExpense = regularExpense + transferExpense;
 
   return {
     year: targetYear,
     totalIncome,
     totalExpense,
     balance: totalIncome - totalExpense,
-    monthCount: result?.monthCount || 0,
+    monthCount: totalsMap.size,
+    excludedTransferExpense,
+    excludedTransferIncome,
   };
 }
 

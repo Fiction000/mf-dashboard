@@ -3,12 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const resolveTransactionMock = vi.fn<(input: unknown) => Promise<unknown>>();
 const resolveTransactionsBulkMock = vi.fn<(inputs: unknown) => Promise<unknown[]>>();
 const resolveMerchantRuleMock = vi.fn<(input: unknown) => Promise<unknown>>();
+const deleteMerchantRuleMock = vi.fn<(id: number) => Promise<boolean>>();
 const revalidatePathMock = vi.fn<(path: string, type?: "layout" | "page") => void>();
 
 vi.mock("@mf-dashboard/db/queries/category-review", () => ({
   resolveCategoryReviewTransaction: resolveTransactionMock,
   resolveCategoryReviewTransactionsBulk: resolveTransactionsBulkMock,
   resolveCategoryReviewMerchantRule: resolveMerchantRuleMock,
+  deleteCategoryReviewMerchantRule: deleteMerchantRuleMock,
 }));
 vi.mock("next/cache", () => ({ revalidatePath: revalidatePathMock }));
 
@@ -186,6 +188,56 @@ describe("POST /api/categories/resolve", () => {
       { mfId: "tx-2", category: "デジタル", subCategory: "アプリ課金", note: "bulk fallback" },
     ]);
     expect(revalidatePathMock).toHaveBeenCalledWith("/", "layout");
+  });
+
+  it("supports regex/any 振替 merchant rules, rejects invalid regex, and deletes user rules", async () => {
+    resolveMerchantRuleMock.mockResolvedValue({
+      id: 42,
+      matchType: "regex",
+      pattern: "^(?:振込\\*|ことら送金\\s+)user a$",
+      txType: "any",
+      category: "振替",
+      subCategory: "カード返済・口座移動",
+      priority: 1000,
+      enabled: true,
+      source: "user",
+    });
+
+    const regexRes = await POST(
+      postResolve({
+        mode: "merchant_rule",
+        normalizedMerchant: "^(?:振込\\*|ことら送金\\s+)user a$",
+        matchType: "regex",
+        txType: "any",
+        category: "振替",
+        subCategory: "カード返済・口座移動",
+      }),
+    );
+    expect(regexRes.status).toBe(200);
+    expect(resolveMerchantRuleMock).toHaveBeenCalledWith({
+      normalizedMerchant: "^(?:振込\\*|ことら送金\\s+)user a$",
+      matchType: "regex",
+      txType: "any",
+      category: "振替",
+      subCategory: "カード返済・口座移動",
+    });
+
+    const invalidRegexRes = await POST(
+      postResolve({
+        mode: "merchant_rule",
+        normalizedMerchant: "[unclosed",
+        matchType: "regex",
+        txType: "any",
+        category: "振替",
+        subCategory: "その他振替",
+      }),
+    );
+    expect(invalidRegexRes.status).toBe(400);
+
+    deleteMerchantRuleMock.mockResolvedValue(true);
+    const deleteRes = await POST(postResolve({ mode: "delete_rule", ruleId: 42 }));
+    expect(deleteRes.status).toBe(200);
+    expect(deleteMerchantRuleMock).toHaveBeenCalledWith(42);
   });
 });
 

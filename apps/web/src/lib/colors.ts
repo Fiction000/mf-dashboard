@@ -28,6 +28,7 @@ const CATEGORY_VAR_MAP: Record<CategoryName, string> = {
   交際費: "--color-cat-social",
   収入: "--color-cat-income",
   未分類: "--color-cat-uncategorized",
+  振替: "--color-transfer",
 };
 
 export function getCategoryColor(category: string): string {

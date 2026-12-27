@@ -39,6 +39,7 @@ export async function TransactionTable({
       transactions={transactions}
       isMonthView={!!month}
       showYearSelector={showYearSelector}
+      allowEditing={process.env.VERCEL !== "1"}
     />
   );
 }

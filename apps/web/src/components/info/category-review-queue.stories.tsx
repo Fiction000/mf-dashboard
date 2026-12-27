@@ -13,12 +13,19 @@ const sampleTaxonomy: CategoryTaxonomyByType = {
     { category: "日用品", subCategory: "日用品" },
     { category: "教養・教育", subCategory: "書籍" },
     { category: "通信費", subCategory: "情報サービス" },
+    { category: "住宅", subCategory: "家賃・地代" },
     { category: "その他", subCategory: "雑費" },
+    { category: "振替", subCategory: "カード返済・口座移動" },
+    { category: "振替", subCategory: "家族精算" },
+    { category: "振替", subCategory: "その他振替" },
   ],
   income: [
     { category: "収入", subCategory: "給与" },
     { category: "収入", subCategory: "事業所得" },
     { category: "収入", subCategory: "その他入金" },
+    { category: "振替", subCategory: "カード返済・口座移動" },
+    { category: "振替", subCategory: "家族精算" },
+    { category: "振替", subCategory: "その他振替" },
   ],
 };
 
@@ -91,6 +98,24 @@ type Story = StoryObj<typeof meta>;
 export const Default: Story = {
   args: {
     initialItems: sampleItems,
+    initialRules: [
+      {
+        id: 1,
+        matchType: "exact_normalized",
+        pattern: "振込*user a",
+        txType: "any",
+        category: "振替",
+        subCategory: "カード返済・口座移動",
+      },
+      {
+        id: 2,
+        matchType: "exact_normalized",
+        pattern: "ことら送金 user b",
+        txType: "any",
+        category: "振替",
+        subCategory: "家族精算",
+      },
+    ],
     taxonomy: sampleTaxonomy,
     allowEditing: true,
   },

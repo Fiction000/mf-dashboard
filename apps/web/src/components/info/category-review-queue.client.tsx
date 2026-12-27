@@ -5,9 +5,26 @@ import type {
   CategoryTaxonomyByType,
   ReviewQueueStatus,
 } from "@mf-dashboard/db/queries/category-review";
-import { AlertTriangle, Check, CheckCircle2, Mail, Sparkles, Tag } from "lucide-react";
+import {
+  isTransferLikeDescription,
+  suggestTransferSubCategory,
+  TRANSFER_CATEGORY,
+  TRANSFER_SUBCATEGORIES,
+} from "@mf-dashboard/meta/categories";
+import {
+  AlertTriangle,
+  ArrowLeftRight,
+  Check,
+  CheckCircle2,
+  Home,
+  Mail,
+  Plus,
+  Sparkles,
+  Tag,
+  Trash2,
+} from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 import { withBasePath } from "../../lib/base-path";
 import { APPLE_FALLBACK_CATEGORY, type AppleReceiptHint } from "../../lib/money/apple-receipts";
 import { cn } from "../../lib/utils";
@@ -19,8 +36,18 @@ import { EmptyState } from "../ui/empty-state";
 
 type FilterTab = "all" | ReviewQueueStatus;
 
+export interface ReviewUserMerchantRule {
+  id: number;
+  matchType: "exact_normalized" | "regex" | "paypal_merchant";
+  pattern: string;
+  txType: "expense" | "income" | "any";
+  category: string;
+  subCategory: string;
+}
+
 interface CategoryReviewQueueClientProps {
   initialItems: CategoryReviewQueueItem[];
+  initialRules?: ReviewUserMerchantRule[];
   taxonomy: CategoryTaxonomyByType;
   appleHints?: Record<string, AppleReceiptHint>;
   allowEditing?: boolean;
@@ -90,6 +117,12 @@ function getDefaultSelection(
       subCategory: firstCandidate.subCategory,
     };
   }
+  if (isTransferLikeDescription(item.description)) {
+    return {
+      category: TRANSFER_CATEGORY,
+      subCategory: suggestTransferSubCategory(item.description, item.rawCategory),
+    };
+  }
   const firstOption = taxonomy[item.type][0];
   if (firstOption) {
     return {
@@ -104,6 +137,7 @@ function getDefaultSelection(
 
 export function CategoryReviewQueueClient({
   initialItems,
+  initialRules = [],
   taxonomy,
   appleHints,
   allowEditing = true,
@@ -111,11 +145,19 @@ export function CategoryReviewQueueClient({
 }: CategoryReviewQueueClientProps) {
   const router = useRouter();
   const [items, setItems] = useState<CategoryReviewQueueItem[]>(initialItems);
+  const [rules, setRules] = useState<ReviewUserMerchantRule[]>(initialRules);
   const [activeTab, setActiveTab] = useState<FilterTab>("all");
   const [selections, setSelections] = useState<Record<string, SelectionPair>>({});
   const [opaqueRuleUnlocked, setOpaqueRuleUnlocked] = useState<Record<string, boolean>>({});
   const [submittingId, setSubmittingId] = useState<string | null>(null);
   const [bulkFallback, setBulkFallback] = useState<SelectionPair>({ ...APPLE_FALLBACK_CATEGORY });
+  const [newRulePattern, setNewRulePattern] = useState("");
+  const [newRuleMatchType, setNewRuleMatchType] = useState<"exact_normalized" | "regex">(
+    "exact_normalized",
+  );
+  const [newRuleTxType, setNewRuleTxType] = useState<"expense" | "income" | "any">("any");
+  const [newRuleCategory, setNewRuleCategory] = useState<string>(TRANSFER_CATEGORY);
+  const [newRuleSubCategory, setNewRuleSubCategory] = useState<string>(TRANSFER_SUBCATEGORIES[0]);
   const [feedback, setFeedback] = useState<{ kind: "success" | "error"; message: string } | null>(
     null,
   );
@@ -197,6 +239,10 @@ export function CategoryReviewQueueClient({
         throw new Error(body?.error || `保存に失敗しました (HTTP ${response.status})`);
       }
 
+      const responseBody = (await response.json().catch(() => null)) as {
+        rule?: ReviewUserMerchantRule;
+      } | null;
+
       if (mode === "transaction") {
         setItems((prev) => prev.filter((candidate) => candidate.mfId !== item.mfId));
         setFeedback({
@@ -218,6 +264,10 @@ export function CategoryReviewQueueClient({
               ),
           ),
         );
+        if (responseBody?.rule) {
+          const savedRule = responseBody.rule;
+          setRules((prev) => [savedRule, ...prev.filter((r) => r.id !== savedRule.id)]);
+        }
         setFeedback({
           kind: "success",
           message: `「${item.normalizedMerchant}」を ${pair.category} / ${pair.subCategory} のルールに登録し、${removedCount}件を解決しました。`,
@@ -284,6 +334,127 @@ export function CategoryReviewQueueClient({
       setSubmittingId(null);
     }
   }
+
+  function getRuleFormCategoryGroups(): Map<string, string[]> {
+    const groups = new Map<string, string[]>();
+    groups.set(TRANSFER_CATEGORY, [...TRANSFER_SUBCATEGORIES]);
+    const list =
+      newRuleTxType === "income"
+        ? taxonomy.income
+        : newRuleTxType === "expense"
+          ? taxonomy.expense
+          : [...taxonomy.expense, ...taxonomy.income];
+    for (const option of list) {
+      const existing = groups.get(option.category);
+      if (existing) {
+        if (!existing.includes(option.subCategory)) {
+          existing.push(option.subCategory);
+        }
+      } else {
+        groups.set(option.category, [option.subCategory]);
+      }
+    }
+    return groups;
+  }
+
+  async function submitManualRule(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const pattern = newRulePattern.trim();
+    if (!allowEditing || submittingId !== null || !pattern) return;
+
+    setSubmittingId("__manual_rule__");
+    setFeedback(null);
+
+    try {
+      const response = await fetch(withBasePath("/api/categories/resolve"), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          mode: "merchant_rule",
+          normalizedMerchant: pattern,
+          matchType: newRuleMatchType,
+          txType: newRuleTxType,
+          category: newRuleCategory,
+          subCategory: newRuleSubCategory,
+        }),
+      });
+
+      if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(body?.error || `ルール登録に失敗しました (HTTP ${response.status})`);
+      }
+
+      const responseBody = (await response.json().catch(() => null)) as {
+        rule?: ReviewUserMerchantRule;
+      } | null;
+      if (responseBody?.rule) {
+        const savedRule = responseBody.rule;
+        setRules((prev) => [savedRule, ...prev.filter((r) => r.id !== savedRule.id)]);
+      }
+      setNewRulePattern("");
+      setFeedback({
+        kind: "success",
+        message: `ルール「${pattern}」を ${newRuleCategory} / ${newRuleSubCategory} で登録しました。`,
+      });
+      onResolved?.();
+      router.refresh();
+    } catch (error) {
+      setFeedback({
+        kind: "error",
+        message:
+          error instanceof Error
+            ? `ルール登録に失敗しました: ${error.message}`
+            : "ルール登録に失敗しました。",
+      });
+    } finally {
+      setSubmittingId(null);
+    }
+  }
+
+  async function submitDeleteRule(rule: ReviewUserMerchantRule) {
+    if (!allowEditing || submittingId !== null) return;
+
+    setSubmittingId(`__delete_rule_${rule.id}__`);
+    setFeedback(null);
+
+    try {
+      const response = await fetch(withBasePath("/api/categories/resolve"), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          mode: "delete_rule",
+          ruleId: rule.id,
+        }),
+      });
+
+      if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(body?.error || `ルール削除に失敗しました (HTTP ${response.status})`);
+      }
+
+      setRules((prev) => prev.filter((r) => r.id !== rule.id));
+      setFeedback({
+        kind: "success",
+        message: `ルール「${rule.pattern}」を削除しました。`,
+      });
+      onResolved?.();
+      router.refresh();
+    } catch (error) {
+      setFeedback({
+        kind: "error",
+        message:
+          error instanceof Error
+            ? `ルール削除に失敗しました: ${error.message}`
+            : "ルール削除に失敗しました。",
+      });
+    } finally {
+      setSubmittingId(null);
+    }
+  }
+
+  const ruleFormGroups = getRuleFormCategoryGroups();
+  const ruleFormCategories = Array.from(ruleFormGroups.keys());
+  const ruleFormSubCategories = ruleFormGroups.get(newRuleCategory) ?? [newRuleSubCategory];
 
   return (
     <div className="space-y-4 [overflow-wrap:anywhere]">
@@ -433,6 +604,7 @@ export function CategoryReviewQueueClient({
               subCategoryNames.unshift(selection.subCategory);
             }
             const isBusy = submittingId === item.mfId || submittingId === "__bulk_apple__";
+            const isTransferCandidate = isTransferLikeDescription(item.description);
             const ruleUnlocked = !item.isOpaque || Boolean(opaqueRuleUnlocked[item.mfId]);
             const canPromoteRule =
               allowEditing && !isBusy && item.normalizedMerchant.length > 0 && ruleUnlocked;
@@ -575,6 +747,68 @@ export function CategoryReviewQueueClient({
                         <Check className="h-3.5 w-3.5 text-primary" />
                         {appleHint.recommendedCategory} / {appleHint.recommendedSubCategory} で確定
                       </Button>
+                    </div>
+                  )}
+
+                  {/* Transfer / Rent 1-click quick actions */}
+                  {isTransferCandidate && allowEditing && (
+                    <div className="space-y-2 rounded-lg border border-border bg-muted/50 p-3 text-xs">
+                      <div className="flex items-center gap-1.5 font-medium text-foreground">
+                        <ArrowLeftRight className="h-3.5 w-3.5 text-transfer" />
+                        <span>振替・家賃クイック操作（振替は実支出から自動除外されます）</span>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={isBusy}
+                          onClick={() =>
+                            submitResolution(item, "transaction", {
+                              category: TRANSFER_CATEGORY,
+                              subCategory: "カード返済・口座移動",
+                            })
+                          }
+                          className="h-auto min-h-9 whitespace-normal"
+                        >
+                          <ArrowLeftRight className="h-3.5 w-3.5" />
+                          振替 / カード返済・口座移動
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={isBusy}
+                          onClick={() =>
+                            submitResolution(item, "transaction", {
+                              category: TRANSFER_CATEGORY,
+                              subCategory: "家族精算",
+                            })
+                          }
+                          className="h-auto min-h-9 whitespace-normal"
+                        >
+                          <ArrowLeftRight className="h-3.5 w-3.5" />
+                          振替 / 家族精算
+                        </Button>
+                        {item.type === "expense" && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={isBusy}
+                            onClick={() =>
+                              submitResolution(item, "transaction", {
+                                category: "住宅",
+                                subCategory: "家賃・地代",
+                              })
+                            }
+                            className="h-auto min-h-9 whitespace-normal"
+                          >
+                            <Home className="h-3.5 w-3.5" />
+                            住宅 / 家賃・地代 で確定
+                          </Button>
+                        )}
+                      </div>
                     </div>
                   )}
 
@@ -723,6 +957,194 @@ export function CategoryReviewQueueClient({
             );
           })}
         </div>
+      )}
+
+      {(allowEditing || rules.length > 0) && (
+        <details className="rounded-lg border border-border bg-card p-4 shadow-sm">
+          <summary className="cursor-pointer text-sm font-semibold text-foreground">
+            振替・加盟店ルールの登録と管理（登録済み {rules.length}件）
+          </summary>
+          <div className="mt-4 space-y-4 border-t border-border pt-4">
+            <p className="text-xs text-muted-foreground">
+              カード返済・本人名義送金・家族精算などを「振替」ルールとして登録すると、実支出や予算集計から自動除外されます（元の
+              MF 明細テーブルは変更しません）。
+            </p>
+
+            {allowEditing && (
+              <form onSubmit={submitManualRule} className="space-y-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <div className="space-y-1 sm:col-span-2">
+                    <label
+                      htmlFor="new-rule-pattern"
+                      className="block text-xs font-medium text-muted-foreground"
+                    >
+                      対象明細パターン（加盟店名・送金先名または正規表現）
+                    </label>
+                    <input
+                      id="new-rule-pattern"
+                      type="text"
+                      value={newRulePattern}
+                      onChange={(event) => setNewRulePattern(event.target.value)}
+                      placeholder="例: 振込*User A / ことら送金 User B / 口座振替 カード"
+                      disabled={submittingId !== null}
+                      className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="new-rule-match-type"
+                      className="block text-xs font-medium text-muted-foreground"
+                    >
+                      一致方法
+                    </label>
+                    <select
+                      id="new-rule-match-type"
+                      value={newRuleMatchType}
+                      onChange={(event) =>
+                        setNewRuleMatchType(event.target.value as "exact_normalized" | "regex")
+                      }
+                      disabled={submittingId !== null}
+                      className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground shadow-sm"
+                    >
+                      <option value="exact_normalized">完全一致（正規化）</option>
+                      <option value="regex">正規表現</option>
+                    </select>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="new-rule-tx-type"
+                      className="block text-xs font-medium text-muted-foreground"
+                    >
+                      対象種別
+                    </label>
+                    <select
+                      id="new-rule-tx-type"
+                      value={newRuleTxType}
+                      onChange={(event) =>
+                        setNewRuleTxType(event.target.value as "expense" | "income" | "any")
+                      }
+                      disabled={submittingId !== null}
+                      className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground shadow-sm"
+                    >
+                      <option value="any">支出・収入両方</option>
+                      <option value="expense">支出のみ</option>
+                      <option value="income">収入のみ</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                  <div className="grid flex-1 grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="new-rule-category"
+                        className="block text-xs font-medium text-muted-foreground"
+                      >
+                        登録先大項目
+                      </label>
+                      <select
+                        id="new-rule-category"
+                        value={newRuleCategory}
+                        onChange={(event) => {
+                          const nextCategory = event.target.value;
+                          setNewRuleCategory(nextCategory);
+                          const subs = ruleFormGroups.get(nextCategory) ?? [];
+                          setNewRuleSubCategory(subs[0] ?? nextCategory);
+                        }}
+                        disabled={submittingId !== null}
+                        className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground shadow-sm"
+                      >
+                        {ruleFormCategories.map((cat) => (
+                          <option key={cat} value={cat}>
+                            {cat}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="new-rule-subcategory"
+                        className="block text-xs font-medium text-muted-foreground"
+                      >
+                        登録先中項目
+                      </label>
+                      <select
+                        id="new-rule-subcategory"
+                        value={newRuleSubCategory}
+                        onChange={(event) => setNewRuleSubCategory(event.target.value)}
+                        disabled={submittingId !== null}
+                        className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground shadow-sm"
+                      >
+                        {ruleFormSubCategories.map((sub) => (
+                          <option key={sub} value={sub}>
+                            {sub}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <Button
+                    type="submit"
+                    size="sm"
+                    disabled={submittingId !== null || newRulePattern.trim().length === 0}
+                    className="min-h-10"
+                  >
+                    <Plus className="h-4 w-4" />
+                    ルールを追加
+                  </Button>
+                </div>
+              </form>
+            )}
+
+            {rules.length > 0 && (
+              <ul className="divide-y divide-border rounded-md border border-border">
+                {rules.map((rule) => (
+                  <li
+                    key={rule.id}
+                    className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge variant="outline">
+                          {rule.category} / {rule.subCategory}
+                        </Badge>
+                        <span className="font-medium text-foreground break-all">
+                          {rule.pattern}
+                        </span>
+                      </div>
+                      <p className="text-muted-foreground">
+                        {rule.matchType === "regex" ? "正規表現" : "完全一致"}・
+                        {rule.txType === "any"
+                          ? "支出・収入両方"
+                          : rule.txType === "income"
+                            ? "収入"
+                            : "支出"}
+                      </p>
+                    </div>
+                    {allowEditing && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        disabled={submittingId !== null}
+                        aria-label={`ルール「${rule.pattern}」を削除`}
+                        onClick={() => submitDeleteRule(rule)}
+                        className="h-8 px-2 text-xs text-muted-foreground hover:text-destructive"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        削除
+                      </Button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </details>
       )}
     </div>
   );

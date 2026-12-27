@@ -14,6 +14,7 @@ const PII_TRANSFER_PATTERNS: readonly RegExp[] = [
   /^ct[\s-]/,
   /ことら|コトラ/,
   /送金/,
+  /^フリカエ(?:\s|$)/,
   /^口座振替/,
   /^atm/,
   /^カ-ド引(?:き)?落(?:とし)?/,
@@ -100,8 +101,13 @@ export function redactPiiDescription(description: string | null | undefined): st
   if (/^ct[\s-]/.test(normalized)) return "[REDACTED: CT]";
   if (/ことら|コトラ/.test(normalized)) return "[REDACTED: ことら送金]";
   if (/送金/.test(normalized)) return "[REDACTED: 送金]";
+  if (/^フリカエ(?:\s|$)/.test(normalized)) {
+    if (/メルペイ/.test(normalized)) return "フリカエ メルペイ";
+    return "[REDACTED: フリカエ]";
+  }
   if (/^口座振替/.test(normalized)) {
     // Preserve non-PII generic service labels if clearly a known card/wallet, else redact
+    if (/paypayカ-ド/.test(normalized)) return "口座振替 PayPayカード";
     if (/paypay/.test(normalized)) return "口座振替 PayPay";
     if (/セゾン/.test(normalized)) return "口座振替 セゾン";
     return "[REDACTED: 口座振替]";

@@ -623,3 +623,52 @@ it("handles API-suspended bank account without stale balance confusion and suppo
     asOf: "2025-01-20",
   });
 });
+
+it("excludes effective 振替 expenses from card budgets and clusters and reports transferExcluded totals", () => {
+  const transferOnCard: Transaction = {
+    ...tx,
+    accountId: 81,
+    merchant: "口座振替 PayPayカード",
+    amount: 50000,
+    category: "振替",
+    subCategory: "カード返済・口座移動",
+    tags: "振替 カード返済・口座移動",
+  };
+  const transferOnBank: Transaction = {
+    ...tx,
+    accountId: 83,
+    merchant: "ことら送金 User B",
+    amount: 12000,
+    category: "振替",
+    subCategory: "家族精算",
+    tags: "振替 家族精算",
+  };
+  expect(cardExpenses([tx, transferOnCard, transferOnBank])).toEqual([tx]);
+
+  const result = summarize({
+    ...input,
+    transactions: [tx, transferOnCard, transferOnBank],
+  });
+  expect(result.family).toMatchObject({
+    ordinary: 111,
+    balance: 9999 - 111 - 350,
+  });
+  expect(result.transferExcluded).toEqual({
+    total: 62000,
+    count: 2,
+    items: [
+      {
+        date,
+        label: "カード返済・口座移動",
+        merchant: "口座振替 PayPayカード",
+        amount: 50000,
+      },
+      {
+        date,
+        label: "家族精算",
+        merchant: "ことら送金 User B",
+        amount: 12000,
+      },
+    ],
+  });
+});

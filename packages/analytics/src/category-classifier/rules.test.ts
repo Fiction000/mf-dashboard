@@ -137,4 +137,21 @@ describe("Tier 1 deterministic rules", () => {
       subCategory: "その他入金",
     });
   });
+
+  test("classifies card repayments and wallet transfers as 振替 to prevent double counting", () => {
+    for (const descriptor of [
+      "口座振替 PayPayカード",
+      "口座振替 ＰａｙＰａｙカード",
+      "口座振替 PayPay",
+      "フリカエ メルペイ",
+      "口座振替 セゾン",
+      "ライフカード (カ",
+    ]) {
+      expect(evaluateTier1Rules(descriptor, "expense")).toMatchObject({
+        matched: true,
+        category: "振替",
+        subCategory: "カード返済・口座移動",
+      });
+    }
+  });
 });

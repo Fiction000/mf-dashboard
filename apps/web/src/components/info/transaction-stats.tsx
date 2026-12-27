@@ -1,4 +1,5 @@
 import { getTransactions } from "@mf-dashboard/db";
+import { isEffectiveTransfer } from "@mf-dashboard/meta/categories";
 import { PieChart as PieChartIcon } from "lucide-react";
 import { EmptyState } from "../ui/empty-state";
 import { createBreakdowns } from "./transaction-stats-utils";
@@ -13,9 +14,9 @@ export async function TransactionStats({ year, groupId }: TransactionStatsProps)
   const allTransactions = await getTransactions({ groupId });
   const transactions = allTransactions.filter((t) => t.date.substring(0, 4) === year);
 
-  // Filter out excluded transactions and transfers (for expense)
+  // Filter out excluded transactions and raw/effective transfers
   const validTransactions = transactions.filter(
-    (t) => !t.isExcludedFromCalculation && !t.isTransfer,
+    (t) => !t.isExcludedFromCalculation && !isEffectiveTransfer(t),
   );
 
   if (validTransactions.length === 0) {

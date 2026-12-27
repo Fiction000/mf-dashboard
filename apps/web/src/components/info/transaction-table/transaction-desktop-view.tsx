@@ -1,8 +1,15 @@
+import {
+  isEffectiveTransfer,
+  isTransferCategory,
+  isTransferLikeDescription,
+} from "@mf-dashboard/meta/categories";
+import { ArrowLeftRight } from "lucide-react";
 import { getCategoryColor } from "../../../lib/colors";
 import { formatDate } from "../../../lib/format";
 import { cn } from "../../../lib/utils";
 import { AmountDisplay } from "../../ui/amount-display";
 import { Badge } from "../../ui/badge";
+import { Button } from "../../ui/button";
 import { EmptyState } from "../../ui/empty-state";
 import { SortableTableHead } from "../../ui/sortable-table-head";
 import { Table, TableBody, TableCell, TableHeader, TableRow } from "../../ui/table";
@@ -14,6 +21,20 @@ interface TransactionDesktopViewProps {
   sortColumn: SortColumn;
   sortDirection: "asc" | "desc";
   onSort: (column: string) => void;
+  allowEditing?: boolean;
+  togglingMfId?: string | null;
+  onQuickToggleTransfer?: (transaction: Transaction) => void;
+}
+
+function canQuickToggle(transaction: Transaction): boolean {
+  if (!transaction.mfId || transaction.isTransfer || transaction.type === "transfer") {
+    return false;
+  }
+  return (
+    isTransferCategory(transaction.category) ||
+    transaction.category === "住宅" ||
+    isTransferLikeDescription(transaction.description)
+  );
 }
 
 export function TransactionDesktopView({
@@ -21,6 +42,9 @@ export function TransactionDesktopView({
   sortColumn,
   sortDirection,
   onSort,
+  allowEditing = false,
+  togglingMfId = null,
+  onQuickToggleTransfer,
 }: TransactionDesktopViewProps) {
   // Scrollable table content must be focusable for keyboard panning.
   return (
@@ -76,47 +100,81 @@ export function TransactionDesktopView({
         </TableHeader>
         <TableBody>
           {transactions.length > 0 ? (
-            transactions.map((transaction) => (
-              <TableRow
-                key={transaction.id}
-                className={cn(transaction.isTransfer && "bg-muted/30")}
-              >
-                <TableCell className="whitespace-nowrap">{formatDate(transaction.date)}</TableCell>
-                <TableCell className="max-w-[300px] truncate">
-                  {transaction.description || "-"}
-                </TableCell>
-                <TableCell>
-                  <Badge
-                    style={{
-                      backgroundColor: `color-mix(in srgb, ${getCategoryColor(transaction.category ?? "振替")} 15%, transparent)`,
-                      borderColor: getCategoryColor(transaction.category ?? "振替"),
-                    }}
-                    className="border text-foreground"
-                  >
-                    {transaction.category ?? "振替"}
-                  </Badge>
-                </TableCell>
-                <TableCell>
-                  <TypeBadge type={transaction.type} isTransfer={transaction.isTransfer} />
-                </TableCell>
-                <TableCell className="text-sm text-muted-foreground">
-                  {transaction.accountName || "-"}
-                </TableCell>
-                <TableCell className="text-right">
-                  <AmountDisplay
-                    amount={transaction.amount}
-                    type={
-                      transaction.type === "income"
-                        ? "income"
-                        : transaction.type === "expense"
-                          ? "expense"
-                          : "neutral"
-                    }
-                    className={transaction.isTransfer ? "text-transfer" : undefined}
-                  />
-                </TableCell>
-              </TableRow>
-            ))
+            transactions.map((transaction) => {
+              const effectiveTransfer = isEffectiveTransfer(transaction);
+              const isAppTransfer =
+                !transaction.isTransfer && isTransferCategory(transaction.category);
+              const showToggle =
+                allowEditing && onQuickToggleTransfer && canQuickToggle(transaction);
+              const isBusy = togglingMfId !== null;
+              const categoryLabel =
+                isAppTransfer && transaction.subCategory
+                  ? `${transaction.category}・${transaction.subCategory}`
+                  : (transaction.category ?? "振替");
+
+              return (
+                <TableRow key={transaction.id} className={cn(effectiveTransfer && "bg-muted/30")}>
+                  <TableCell className="whitespace-nowrap">
+                    {formatDate(transaction.date)}
+                  </TableCell>
+                  <TableCell className="max-w-[300px] truncate">
+                    {transaction.description || "-"}
+                  </TableCell>
+                  <TableCell>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge
+                        style={{
+                          backgroundColor: `color-mix(in srgb, ${getCategoryColor(transaction.category ?? "振替")} 15%, transparent)`,
+                          borderColor: getCategoryColor(transaction.category ?? "振替"),
+                        }}
+                        className="border text-foreground"
+                      >
+                        {categoryLabel}
+                      </Badge>
+                      {showToggle && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          disabled={isBusy}
+                          aria-label={
+                            isAppTransfer
+                              ? `${transaction.description || transaction.mfId} を住宅費に変更`
+                              : `${transaction.description || transaction.mfId} を振替に変更`
+                          }
+                          onClick={() => onQuickToggleTransfer(transaction)}
+                          className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+                        >
+                          <ArrowLeftRight className="h-3 w-3" />
+                          {isAppTransfer ? "住宅費にする" : "振替にする"}
+                        </Button>
+                      )}
+                    </div>
+                  </TableCell>
+                  <TableCell>
+                    <TypeBadge type={transaction.type} isTransfer={effectiveTransfer} />
+                  </TableCell>
+                  <TableCell className="text-sm text-muted-foreground">
+                    {transaction.accountName || "-"}
+                  </TableCell>
+                  <TableCell className="text-right">
+                    <AmountDisplay
+                      amount={transaction.amount}
+                      type={
+                        effectiveTransfer
+                          ? "neutral"
+                          : transaction.type === "income"
+                            ? "income"
+                            : transaction.type === "expense"
+                              ? "expense"
+                              : "neutral"
+                      }
+                      className={effectiveTransfer ? "text-transfer" : undefined}
+                    />
+                  </TableCell>
+                </TableRow>
+              );
+            })
           ) : (
             <TableRow>
               <TableCell colSpan={6}>

@@ -1,3 +1,4 @@
+import { isEffectiveTransfer, isTransferCategory } from "@mf-dashboard/meta/categories";
 import type { z } from "zod";
 import type { Budget, loansSchema, subscriptionsSchema, TransactionAdjustment } from "./config";
 import { monthlyReport } from "./config";
@@ -9,6 +10,8 @@ export type Transaction = Purchase & {
   type: string;
   isTransfer: boolean;
   excluded: boolean;
+  category?: string | null;
+  subCategory?: string | null;
   tags: string;
 };
 export type Status = {
@@ -92,8 +95,8 @@ function isPayPayInstallmentName(name: string) {
 }
 
 export function cardExpenses(rows: Transaction[]) {
-  // Card limits count purchases only. Both mirrored and standalone transfers are settlements.
-  return rows.filter((row) => !row.isTransfer && !row.excluded && row.type === "expense");
+  // Card limits count purchases only. Both raw transfers and transactions categorized as 振替 are excluded.
+  return rows.filter((row) => !isEffectiveTransfer(row) && !row.excluded && row.type === "expense");
 }
 
 export function renewals(register: Register | null, today: string) {
@@ -280,6 +283,24 @@ export function summarize({
   const { family, personal } = budget;
   const excludeRules = budget.transaction_adjustments.filter((r) => r.action === "exclude");
   const specialRules = budget.transaction_adjustments.filter((r) => r.action === "special");
+
+  const transferExcludedItems: AdjustedItem[] = transactions
+    .filter(
+      (t) =>
+        t.date <= today &&
+        t.date.startsWith(month) &&
+        t.type === "expense" &&
+        !t.excluded &&
+        !t.isTransfer &&
+        isTransferCategory(t.category),
+    )
+    .map((t) => ({
+      date: t.date,
+      label: t.subCategory?.trim() || "振替",
+      merchant: t.merchant,
+      amount: t.amount,
+    }))
+    .sort((a, b) => a.date.localeCompare(b.date));
 
   const rawCards = cardExpenses(transactions).filter(
     (t) => t.date <= today && (t.accountId === family.account || t.accountId === personal.account),
@@ -485,5 +506,10 @@ export function summarize({
     subscriptions: renewals(register, today),
     commitments: commitmentSummary,
     defenseFund,
+    transferExcluded: {
+      total: sum(transferExcludedItems),
+      count: transferExcludedItems.length,
+      items: transferExcludedItems,
+    },
   };
 }

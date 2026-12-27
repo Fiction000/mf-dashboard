@@ -8,6 +8,9 @@ const meta = {
   title: "Info/TransactionTable",
   component: TransactionTable,
   tags: ["autodocs"],
+  parameters: {
+    nextjs: { appDirectory: true },
+  },
   decorators: [
     (Story) => (
       <DateFilterProvider>

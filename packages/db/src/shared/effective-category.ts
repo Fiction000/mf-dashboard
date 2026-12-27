@@ -5,6 +5,77 @@ import { extractPaypalMerchant, normalizeMerchantKey } from "./merchant-normaliz
 
 export type CategoryResolutionSource = "override" | "rule" | "ai" | "raw";
 
+export const TRANSFER_CATEGORY_NAME = "振替" as const;
+
+export const TRANSFER_SUBCATEGORIES = ["カード返済・口座移動", "家族精算", "その他振替"] as const;
+
+export type TransferSubCategory = (typeof TRANSFER_SUBCATEGORIES)[number];
+
+export function isTransferCategory(category: string | null | undefined): boolean {
+  return category?.trim() === TRANSFER_CATEGORY_NAME;
+}
+
+export function isEffectiveTransfer(tx: {
+  isTransfer?: boolean | null;
+  type?: string | null;
+  category?: string | null;
+}): boolean {
+  return Boolean(tx.isTransfer || tx.type === "transfer" || isTransferCategory(tx.category));
+}
+
+const TRANSFER_LIKE_PATTERNS: readonly RegExp[] = [
+  /振込/,
+  /フリコミ/,
+  /ふりこみ/,
+  /^ct[\s-]/,
+  /ことら|コトラ/,
+  /送金/,
+  /^フリカエ(?:\s|$)/,
+  /^口座振替/,
+  /^atm(?:\s|$)/,
+  /^カ-ド引(?:き)?落(?:とし)?/,
+  /^クレジット引(?:き)?落(?:とし)?/,
+  /^自振(?:\s|$)/,
+  /^(?:ライフカ-ド\s*\(カ)/,
+];
+
+const CARD_OR_ACCOUNT_TRANSFER_PATTERNS: readonly RegExp[] = [
+  /^口座振替/,
+  /^フリカエ(?:\s|$)/,
+  /^atm(?:\s|$)/,
+  /カ-ド|クレジット|メルペイ|paypay|セゾン|ライフカ-ド|オリコ|ジャックス|エポス|楽天kc/,
+];
+
+/**
+ * Detect descriptions that commonly represent card repayments, inter-account transfers,
+ * or person-to-person remittances (without storing any personal names).
+ */
+export function isTransferLikeDescription(description: string | null | undefined): boolean {
+  const normalized = normalizeMerchantKey(description);
+  if (!normalized) return false;
+  return TRANSFER_LIKE_PATTERNS.some((pattern) => pattern.test(normalized));
+}
+
+/**
+ * Suggest a default transfer subcategory for 1-click UI actions.
+ */
+export function suggestTransferSubCategory(
+  description: string | null | undefined,
+  currentCategory?: string | null,
+): TransferSubCategory {
+  const normalized = normalizeMerchantKey(description);
+  if (normalized && CARD_OR_ACCOUNT_TRANSFER_PATTERNS.some((pattern) => pattern.test(normalized))) {
+    return "カード返済・口座移動";
+  }
+  if (currentCategory === "住宅" || (normalized && /ことら|コトラ/.test(normalized))) {
+    return "家族精算";
+  }
+  if (normalized && (/^ct[\s-]/.test(normalized) || /振込|フリコミ|ふりこみ/.test(normalized))) {
+    return "カード返済・口座移動";
+  }
+  return "その他振替";
+}
+
 export interface EffectiveCategoryResult {
   category: string | null;
   subCategory: string | null;

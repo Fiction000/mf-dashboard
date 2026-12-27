@@ -1,7 +1,9 @@
 export interface Transaction {
   id: number;
+  mfId?: string;
   date: string;
   category: string | null;
+  subCategory?: string | null;
   description: string | null;
   amount: number;
   type: string;
@@ -18,4 +20,6 @@ export interface TransactionKpi {
   balance: number;
   count: number;
   medianExpense: number;
+  excludedTransferExpense?: number;
+  excludedTransferCount?: number;
 }

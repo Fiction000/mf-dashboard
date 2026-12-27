@@ -15,6 +15,10 @@ describe("getCategoryColor", () => {
     expect(getCategoryColor("投資信託")).toBe("var(--color-asset-fund)");
   });
 
+  it("振替カテゴリの var() 参照を返す", () => {
+    expect(getCategoryColor("振替")).toBe("var(--color-transfer)");
+  });
+
   it("未知のカテゴリはデフォルトの var() 参照を返す", () => {
     expect(getCategoryColor("存在しないカテゴリ")).toBe("var(--color-cat-other)");
   });
