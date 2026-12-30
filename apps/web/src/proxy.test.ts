@@ -234,3 +234,36 @@ it("keeps authentication enabled in demo mode when Access is configured", async 
   vi.stubEnv("DEMO_MODE", "true");
   expect(await status(undefined, { host: loopback })).toBe(401);
 });
+
+it("enforces Access, Host header, and same-origin checks on /cashflow/ and /api/money/cashflow/", async () => {
+  const token = await sign();
+  const pageReq = new NextRequest("http://127.0.0.1/cashflow/", {
+    method: "GET",
+    headers: { host },
+  });
+  expect((await proxy(pageReq)).status).toBe(401);
+
+  const authedPageReq = new NextRequest("http://127.0.0.1/cashflow/", {
+    method: "GET",
+    headers: { host, [assertion]: token },
+  });
+  expect((await proxy(authedPageReq)).status).toBe(200);
+
+  const foreignHostApiReq = new NextRequest("http://127.0.0.1/api/money/cashflow/", {
+    method: "POST",
+    headers: { host: "evil.example.com", [assertion]: token, origin: "https://evil.example.com" },
+  });
+  expect((await proxy(foreignHostApiReq)).status).toBe(421);
+
+  const badOriginApiReq = new NextRequest("http://127.0.0.1/api/money/cashflow/", {
+    method: "POST",
+    headers: { host, [assertion]: token, origin: "https://other.example.com" },
+  });
+  expect((await proxy(badOriginApiReq)).status).toBe(403);
+
+  const validApiReq = new NextRequest("http://127.0.0.1/api/money/cashflow/", {
+    method: "POST",
+    headers: { host, [assertion]: token, origin: `https://${host}` },
+  });
+  expect((await proxy(validApiReq)).status).toBe(200);
+});

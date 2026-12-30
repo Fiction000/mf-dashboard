@@ -14,11 +14,31 @@ const balanceSchema = z.object({
   note: z.string().trim().min(1).optional(),
 });
 
+const incomeSchema = z.object({
+  id: z.string().trim().min(1).optional(),
+  name: z.string().trim().min(1),
+  amount: yen,
+  date,
+  status: z.enum(["confirmed", "estimated"]).default("estimated"),
+  note: z.string().trim().min(1).optional(),
+});
+
 const debitSchema = z.object({
+  id: z.string().trim().min(1).optional(),
   name: z.string().trim().min(1),
   amount: yen,
   date,
   status: z.enum(["confirmed", "estimated"]).optional(),
+  paid: z.boolean().optional(),
+  point_offset: yen.optional(),
+  note: z.string().trim().min(1).optional(),
+});
+
+const cashBufferSchema = z.object({
+  id: z.string().trim().min(1).optional(),
+  name: z.string().trim().min(1),
+  amount: yen,
+  as_of: date.optional(),
   note: z.string().trim().min(1).optional(),
 });
 
@@ -87,7 +107,9 @@ export const budgetSchema = z.object({
   }),
   bank_account: z.number().int().positive().optional(),
   balances: z.array(balanceSchema).default([]),
+  incomes: z.array(incomeSchema).default([]),
   debits: z.array(debitSchema).default([]),
+  cash_buffers: z.array(cashBufferSchema).default([]),
   additions: z.array(additionSchema).default([]),
   transaction_adjustments: z.array(transactionAdjustmentSchema).default([]),
   account_overrides: z.array(accountOverrideSchema).default([]),
@@ -95,6 +117,9 @@ export const budgetSchema = z.object({
 });
 
 export type Budget = z.infer<typeof budgetSchema>;
+export type IncomeEntry = z.infer<typeof incomeSchema>;
+export type DebitConfigEntry = z.infer<typeof debitSchema>;
+export type CashBufferEntry = z.infer<typeof cashBufferSchema>;
 export type TransactionAdjustment = z.infer<typeof transactionAdjustmentSchema>;
 export type AccountOverride = z.infer<typeof accountOverrideSchema>;
 

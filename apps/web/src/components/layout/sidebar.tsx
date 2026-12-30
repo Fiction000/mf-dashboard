@@ -3,6 +3,7 @@
 import {
   LayoutDashboard,
   TrendingUp,
+  Wallet,
   ListChecks,
   PiggyBank,
   Landmark,
@@ -43,6 +44,11 @@ const navItems: NavItem[] = [
     title: "収支",
     path: "cf",
     icon: TrendingUp,
+  },
+  {
+    title: "資金繰り",
+    path: "cashflow",
+    icon: Wallet,
   },
   {
     title: "要確認キュー",
@@ -87,6 +93,9 @@ export function Sidebar({ reviewQueueCount = 0 }: SidebarProps) {
       >
         <Link className="p-2" href="/">
           今月の家計
+        </Link>
+        <Link className="p-2" href="/cashflow">
+          資金繰り
         </Link>
         <Link className="p-2" href="/categories/review">
           要確認{" "}
