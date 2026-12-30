@@ -18,6 +18,7 @@ export const pages = [
   },
   { name: "Balance Sheet", path: "/bs", heading: "資産" },
   { name: "Cash Flow", path: "/cf", heading: "収支" },
+  { name: "Cashflow Tracker", path: "/cashflow", heading: "資金繰り・支払予定" },
   { name: "Cash Flow (monthly)", path: "/cf/2025-12", heading: "収支 - 2025年12月" },
   { name: "Simulator", path: "/simulator", heading: "シミュレーター" },
   { name: "Insights", path: "/insights", heading: "財務インサイト" },
@@ -38,6 +39,11 @@ export const pages = [
   },
   { name: "Group balance sheet", path: "/demo_group_001/bs", heading: "資産" },
   { name: "Group cash flow", path: "/demo_group_001/cf", heading: "収支" },
+  {
+    name: "Group cashflow tracker",
+    path: "/demo_group_001/cashflow",
+    heading: "資金繰り・支払予定",
+  },
   {
     name: "Group cash flow (monthly)",
     path: "/demo_group_001/cf/2025-12",

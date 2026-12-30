@@ -45,10 +45,13 @@ export type BalanceEntry = {
   note?: string;
 };
 export type DebitEntry = {
+  id?: string;
   name: string;
   amount: number;
   date: string;
   status?: "confirmed" | "estimated";
+  paid?: boolean;
+  point_offset?: number;
   note?: string;
 };
 type Loans = z.infer<typeof loansSchema>;

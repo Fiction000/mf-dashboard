@@ -8,6 +8,7 @@ describe("extractGroupIdFromPath", () => {
 
   it("returns null for known paths without groupId", () => {
     expect(extractGroupIdFromPath("/cf")).toBe(null);
+    expect(extractGroupIdFromPath("/cashflow")).toBe(null);
     expect(extractGroupIdFromPath("/bs")).toBe(null);
     expect(extractGroupIdFromPath("/accounts")).toBe(null);
     expect(extractGroupIdFromPath("/categories/review")).toBe(null);
@@ -44,6 +45,7 @@ describe("extractPagePath", () => {
 
   it("returns page path for known paths without groupId", () => {
     expect(extractPagePath("/cf")).toBe("cf");
+    expect(extractPagePath("/cashflow")).toBe("cashflow");
     expect(extractPagePath("/bs")).toBe("bs");
     expect(extractPagePath("/accounts")).toBe("accounts");
   });
@@ -102,6 +104,12 @@ describe("isNavItemActive", () => {
       expect(isNavItemActive("/cf/", "cf", null)).toBe(true);
       expect(isNavItemActive("/cf/2024-01", "cf", null)).toBe(true);
       expect(isNavItemActive("/", "cf", null)).toBe(false);
+    });
+
+    it("matches cashflow pages", () => {
+      expect(isNavItemActive("/cashflow", "cashflow", null)).toBe(true);
+      expect(isNavItemActive("/cashflow/", "cashflow", null)).toBe(true);
+      expect(isNavItemActive("/cf", "cashflow", null)).toBe(false);
     });
 
     it("matches bs pages", () => {
