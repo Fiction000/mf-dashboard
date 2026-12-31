@@ -190,6 +190,56 @@ describe("POST /api/categories/resolve", () => {
     expect(revalidatePathMock).toHaveBeenCalledWith("/", "layout");
   });
 
+  it("bulk-resolves per-item category overrides in bulk_overrides mode", async () => {
+    resolveTransactionsBulkMock.mockResolvedValue([
+      { id: 1, mfId: "tx-amz-1", category: "食費", subCategory: "食料品" },
+      { id: 2, mfId: "tx-amz-2", category: "教養・教育", subCategory: "書籍" },
+    ]);
+
+    const response = await POST(
+      postResolve({
+        mode: "bulk_overrides",
+        entries: [
+          {
+            mfId: "tx-amz-1",
+            category: "食費",
+            subCategory: "食料品",
+            note: "Amazon注文(物理): サンプル天然水",
+          },
+          {
+            mfId: "tx-amz-2",
+            category: "教養・教育",
+            subCategory: "書籍",
+            note: "Amazon注文(デジタル): 実践ガイド",
+          },
+          {
+            mfId: "tx-amz-1",
+            category: "食費",
+            subCategory: "食料品",
+            note: "Amazon注文(物理): サンプル天然水",
+          },
+        ],
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(resolveTransactionsBulkMock).toHaveBeenCalledWith([
+      {
+        mfId: "tx-amz-1",
+        category: "食費",
+        subCategory: "食料品",
+        note: "Amazon注文(物理): サンプル天然水",
+      },
+      {
+        mfId: "tx-amz-2",
+        category: "教養・教育",
+        subCategory: "書籍",
+        note: "Amazon注文(デジタル): 実践ガイド",
+      },
+    ]);
+    expect(revalidatePathMock).toHaveBeenCalledWith("/", "layout");
+  });
+
   it("supports regex/any 振替 merchant rules, rejects invalid regex, and deletes user rules", async () => {
     resolveMerchantRuleMock.mockResolvedValue({
       id: 42,

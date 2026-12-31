@@ -158,4 +158,128 @@ describe("GET /api/categories/review-queue", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("attaches Amazon order hints (total and split) when AMAZON_ORDERS_JSON_PATH is configured", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "amazon-orders-"));
+    try {
+      const cachePath = join(dir, "amazon-orders.json");
+      writeFileSync(
+        cachePath,
+        JSON.stringify({
+          schema_version: 1,
+          updated_at: "2026-12-15T00:00:00Z",
+          orders: [
+            {
+              dedupeKey: "11111111111111111111111111111111",
+              orderDate: "2026-12-08",
+              totalAmount: 2916,
+              itemAmounts: [1362, 1554],
+              items: ["スコッティ ペーパータオル 6ロール", "サントリー 天然水 2L×9本"],
+              kind: "physical",
+            },
+            {
+              dedupeKey: "22222222222222222222222222222222",
+              orderDate: "2026-12-09",
+              totalAmount: 500,
+              itemAmounts: [500],
+              items: ["実践 TypeScript 入門 (Kindle版)"],
+              kind: "digital",
+            },
+          ],
+        }),
+      );
+      vi.stubEnv("DEMO_MODE", "false");
+      vi.stubEnv("AMAZON_ORDERS_JSON_PATH", cachePath);
+      getQueueMock.mockResolvedValue({
+        ...sampleQueue,
+        items: [
+          {
+            ...sampleQueue.items[1]!,
+            mfId: "tx-amazon-split",
+            date: "2026-12-10",
+            amount: 1362,
+            description: "AMAZON.CO.JP",
+          },
+          {
+            ...sampleQueue.items[1]!,
+            mfId: "tx-amazon-digital",
+            date: "2026-12-09",
+            amount: 500,
+            description: "Amazon Market Place",
+          },
+        ],
+      });
+
+      const response = await GET(new Request("http://localhost/api/categories/review-queue"));
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as {
+        items: Array<{
+          mfId: string;
+          amazonHint?: {
+            matched: boolean;
+            kind?: string;
+            matchType?: string;
+            recommendedCategory: string;
+            recommendedSubCategory: string;
+            items: string[];
+          };
+        }>;
+      };
+      expect(body.items[0]?.amazonHint).toMatchObject({
+        matched: true,
+        kind: "physical",
+        matchType: "item_split",
+        recommendedCategory: "日用品",
+        recommendedSubCategory: "日用品",
+        items: ["スコッティ ペーパータオル 6ロール"],
+      });
+      expect(body.items[1]?.amazonHint).toMatchObject({
+        matched: true,
+        kind: "digital",
+        matchType: "total",
+        recommendedCategory: "教養・教育",
+        recommendedSubCategory: "書籍",
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("degrades gracefully when AMAZON_ORDERS_JSON_PATH is missing and uses synthetic fixtures in DEMO_MODE", async () => {
+    vi.stubEnv("DEMO_MODE", "false");
+    vi.stubEnv("AMAZON_ORDERS_JSON_PATH", "/nonexistent/amazon-orders.json");
+    getQueueMock.mockResolvedValue({
+      ...sampleQueue,
+      items: [
+        {
+          ...sampleQueue.items[1]!,
+          mfId: "tx-amazon-missing",
+          date: "2026-12-09",
+          amount: 1443,
+          description: "AMAZON.CO.JP",
+        },
+      ],
+    });
+
+    const missingRes = await GET(new Request("http://localhost/api/categories/review-queue"));
+    expect(missingRes.status).toBe(200);
+    const missingBody = (await missingRes.json()) as {
+      items: Array<{ mfId: string; amazonHint?: unknown }>;
+    };
+    expect(missingBody.items[0]?.amazonHint).toBeUndefined();
+
+    vi.stubEnv("DEMO_MODE", "true");
+    const demoRes = await GET(new Request("http://localhost/api/categories/review-queue"));
+    expect(demoRes.status).toBe(200);
+    const demoBody = (await demoRes.json()) as {
+      items: Array<{
+        mfId: string;
+        amazonHint?: { matched: boolean; recommendedCategory: string };
+      }>;
+    };
+    expect(demoBody.items[0]?.amazonHint).toMatchObject({
+      matched: true,
+      recommendedCategory: "食費",
+    });
+  });
 });

@@ -14,10 +14,12 @@ import {
 import {
   AlertTriangle,
   ArrowLeftRight,
+  BookOpen,
   Check,
   CheckCircle2,
   Home,
   Mail,
+  Package,
   Plus,
   Sparkles,
   Tag,
@@ -26,6 +28,7 @@ import {
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { withBasePath } from "../../lib/base-path";
+import type { AmazonOrderHint } from "../../lib/money/amazon-orders";
 import { APPLE_FALLBACK_CATEGORY, type AppleReceiptHint } from "../../lib/money/apple-receipts";
 import { cn } from "../../lib/utils";
 import { AmountDisplay } from "../ui/amount-display";
@@ -50,6 +53,7 @@ interface CategoryReviewQueueClientProps {
   initialRules?: ReviewUserMerchantRule[];
   taxonomy: CategoryTaxonomyByType;
   appleHints?: Record<string, AppleReceiptHint>;
+  amazonHints?: Record<string, AmazonOrderHint>;
   allowEditing?: boolean;
   onResolved?: () => void;
 }
@@ -99,15 +103,30 @@ function getCategoryGroups(
   return groups;
 }
 
+function formatAmazonNote(hint: AmazonOrderHint): string {
+  const kindLabel = hint.kind === "digital" ? "デジタル" : "物理";
+  const matchLabel = hint.matchType === "item_split" ? "・分割" : "";
+  const summary = hint.items.slice(0, 2).join(" / ");
+  const note = `Amazon注文(${kindLabel}${matchLabel}): ${summary}`;
+  return note.length > 200 ? `${note.slice(0, 199)}…` : note;
+}
+
 function getDefaultSelection(
   item: CategoryReviewQueueItem,
   taxonomy: CategoryTaxonomyByType,
   appleHint?: AppleReceiptHint,
+  amazonHint?: AmazonOrderHint,
 ): SelectionPair {
   if (appleHint) {
     return {
       category: appleHint.recommendedCategory,
       subCategory: appleHint.recommendedSubCategory,
+    };
+  }
+  if (amazonHint?.matched) {
+    return {
+      category: amazonHint.recommendedCategory,
+      subCategory: amazonHint.recommendedSubCategory,
     };
   }
   const firstCandidate = item.topCandidates[0];
@@ -140,6 +159,7 @@ export function CategoryReviewQueueClient({
   initialRules = [],
   taxonomy,
   appleHints,
+  amazonHints,
   allowEditing = true,
   onResolved,
 }: CategoryReviewQueueClientProps) {
@@ -174,11 +194,24 @@ export function CategoryReviewQueueClient({
     return item.type === "expense" && hint !== undefined && !hint.matched;
   });
 
+  const highConfidenceAmazonItems = items.filter((item) => {
+    const hint = amazonHints?.[item.mfId];
+    return (
+      item.type === "expense" &&
+      hint?.matched === true &&
+      hint.matchType === "total" &&
+      hint.categoryMatchedByRule === true
+    );
+  });
+
   const visibleItems =
     activeTab === "all" ? items : items.filter((item) => item.status === activeTab);
 
   function getSelection(item: CategoryReviewQueueItem): SelectionPair {
-    return selections[item.mfId] ?? getDefaultSelection(item, taxonomy, appleHints?.[item.mfId]);
+    return (
+      selections[item.mfId] ??
+      getDefaultSelection(item, taxonomy, appleHints?.[item.mfId], amazonHints?.[item.mfId])
+    );
   }
 
   function updateCategory(item: CategoryReviewQueueItem, nextCategory: string) {
@@ -319,6 +352,62 @@ export function CategoryReviewQueueClient({
       setFeedback({
         kind: "success",
         message: `領収書メール未突合の APPLE COM BILL ${targetIds.length}件を ${bulkFallback.category} / ${bulkFallback.subCategory} で一括確定しました。`,
+      });
+      onResolved?.();
+      router.refresh();
+    } catch (error) {
+      setFeedback({
+        kind: "error",
+        message:
+          error instanceof Error
+            ? `一括確定に失敗しました: ${error.message}`
+            : "一括確定に失敗しました。もう一度お試しください。",
+      });
+    } finally {
+      setSubmittingId(null);
+    }
+  }
+
+  async function submitBulkAmazonMatched() {
+    if (!allowEditing || submittingId !== null || highConfidenceAmazonItems.length === 0) return;
+
+    const entries = highConfidenceAmazonItems.flatMap((item) => {
+      const hint = amazonHints?.[item.mfId];
+      if (!hint?.matched) return [];
+      return [
+        {
+          mfId: item.mfId,
+          category: hint.recommendedCategory,
+          subCategory: hint.recommendedSubCategory,
+          note: formatAmazonNote(hint),
+        },
+      ];
+    });
+    if (entries.length === 0) return;
+
+    setSubmittingId("__bulk_amazon__");
+    setFeedback(null);
+
+    try {
+      const response = await fetch(withBasePath("/api/categories/resolve"), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          mode: "bulk_overrides",
+          entries,
+        }),
+      });
+
+      if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(body?.error || `一括保存に失敗しました (HTTP ${response.status})`);
+      }
+
+      const targetSet = new Set(entries.map((entry) => entry.mfId));
+      setItems((prev) => prev.filter((item) => !targetSet.has(item.mfId)));
+      setFeedback({
+        kind: "success",
+        message: `合計一致した Amazon 注文 ${entries.length}件を推奨カテゴリで一括確定しました。`,
       });
       onResolved?.();
       router.refresh();
@@ -509,6 +598,34 @@ export function CategoryReviewQueueClient({
         </div>
       )}
 
+      {highConfidenceAmazonItems.length > 0 && allowEditing && (
+        <div className="flex flex-col gap-3 rounded-lg border border-primary/30 bg-card p-4 shadow-sm lg:flex-row lg:items-center lg:justify-between">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="success">Amazon 注文自動突合</Badge>
+              <strong className="text-sm text-foreground">
+                合計一致・カテゴリ推定済みの Amazon 注文が {highConfidenceAmazonItems.length}件
+                あります
+              </strong>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              商品名キーワードから自動推定したカテゴリを1クリックで一括確定できます（分割請求やフォールバック候補は個別確認に残します）。
+            </p>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            variant="default"
+            disabled={submittingId !== null}
+            onClick={submitBulkAmazonMatched}
+            className="min-h-10 shrink-0"
+          >
+            <Check className="h-4 w-4" />
+            高信頼 {highConfidenceAmazonItems.length}件を一括確定
+          </Button>
+        </div>
+      )}
+
       {unmatchedAppleItems.length > 0 && allowEditing && (
         <div className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4 shadow-sm lg:flex-row lg:items-center lg:justify-between">
           <div className="space-y-1">
@@ -593,6 +710,7 @@ export function CategoryReviewQueueClient({
           {visibleItems.map((item) => {
             const statusMeta = getStatusBadge(item.status);
             const appleHint = appleHints?.[item.mfId];
+            const amazonHint = amazonHints?.[item.mfId];
             const selection = getSelection(item);
             const groups = getCategoryGroups(taxonomy, item.type);
             const categoryNames = Array.from(groups.keys());
@@ -603,7 +721,10 @@ export function CategoryReviewQueueClient({
             if (!subCategoryNames.includes(selection.subCategory)) {
               subCategoryNames.unshift(selection.subCategory);
             }
-            const isBusy = submittingId === item.mfId || submittingId === "__bulk_apple__";
+            const isBusy =
+              submittingId === item.mfId ||
+              submittingId === "__bulk_apple__" ||
+              submittingId === "__bulk_amazon__";
             const isTransferCandidate = isTransferLikeDescription(item.description);
             const ruleUnlocked = !item.isOpaque || Boolean(opaqueRuleUnlocked[item.mfId]);
             const canPromoteRule =
@@ -627,6 +748,24 @@ export function CategoryReviewQueueClient({
                         {appleHint?.matched && <Badge variant="success">Apple領収書突合</Badge>}
                         {appleHint && !appleHint.matched && (
                           <Badge variant="outline">Apple領収書なし</Badge>
+                        )}
+                        {amazonHint?.matched && (
+                          <>
+                            <Badge variant="success">Amazon注文突合</Badge>
+                            <Badge variant="outline">
+                              {amazonHint.kind === "digital" ? "デジタル" : "物理配送"}
+                            </Badge>
+                            <Badge
+                              variant={amazonHint.matchType === "total" ? "secondary" : "warning"}
+                            >
+                              {amazonHint.matchType === "total"
+                                ? "合計一致・高信頼"
+                                : "分割請求一致・中信頼"}
+                            </Badge>
+                          </>
+                        )}
+                        {amazonHint && !amazonHint.matched && (
+                          <Badge variant="outline">Amazon注文なし</Badge>
                         )}
                         {item.confidence !== null && !item.isOpaque && (
                           <span className="inline-flex items-center gap-1 rounded bg-muted px-2 py-0.5 text-xs font-medium text-foreground tabular-nums">
@@ -747,6 +886,76 @@ export function CategoryReviewQueueClient({
                         <Check className="h-3.5 w-3.5 text-primary" />
                         {appleHint.recommendedCategory} / {appleHint.recommendedSubCategory} で確定
                       </Button>
+                    </div>
+                  )}
+
+                  {/* Amazon order match hint + 1-click resolution */}
+                  {amazonHint?.matched && (
+                    <div className="space-y-2 rounded-lg border border-primary/30 bg-accent/40 p-3 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
+                          {amazonHint.kind === "digital" ? (
+                            <BookOpen className="h-3.5 w-3.5 text-primary" />
+                          ) : (
+                            <Package className="h-3.5 w-3.5 text-primary" />
+                          )}
+                          Amazon 注文ヒント（{amazonHint.orderDate}
+                          {amazonHint.dayDiff !== undefined && amazonHint.dayDiff !== 0
+                            ? `・${amazonHint.dayDiff > 0 ? `+${amazonHint.dayDiff}` : amazonHint.dayDiff}日`
+                            : "・同日"}
+                          ・{amazonHint.kind === "digital" ? "デジタル注文" : "物理注文"}・
+                          {amazonHint.matchType === "total"
+                            ? "合計一致・高信頼"
+                            : "分割請求一致・中信頼"}
+                          ）
+                        </span>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="default"
+                          disabled={!allowEditing || isBusy}
+                          onClick={() =>
+                            submitResolution(
+                              item,
+                              "transaction",
+                              {
+                                category: amazonHint.recommendedCategory,
+                                subCategory: amazonHint.recommendedSubCategory,
+                              },
+                              formatAmazonNote(amazonHint),
+                            )
+                          }
+                          className="h-auto min-h-9 whitespace-normal"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          {amazonHint.recommendedCategory} / {amazonHint.recommendedSubCategory}{" "}
+                          で確定
+                        </Button>
+                      </div>
+                      <ul className="space-y-1 text-foreground">
+                        {amazonHint.items.map((title, idx) => (
+                          <li key={idx} className="font-medium break-words">
+                            {title}
+                          </li>
+                        ))}
+                      </ul>
+                      {amazonHint.matchType === "item_split" &&
+                        amazonHint.orderTotalAmount !== undefined && (
+                          <p className="text-muted-foreground tabular-nums">
+                            注文合計 {amazonHint.orderTotalAmount.toLocaleString("ja-JP")}円
+                            {amazonHint.orderItemCount &&
+                            amazonHint.orderItemCount > amazonHint.items.length
+                              ? `（全${amazonHint.orderItemCount}点中の商品単価一致）`
+                              : "（商品単価一致）"}
+                          </p>
+                        )}
+                    </div>
+                  )}
+
+                  {/* Unmatched Amazon order notice */}
+                  {amazonHint && !amazonHint.matched && (
+                    <div className="rounded-lg border border-border bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
+                      一致する Amazon 注文メールが見つかりませんでした（±5日・合計/単価一致なし）。
                     </div>
                   )}
 
