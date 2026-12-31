@@ -5,6 +5,7 @@ import {
   createCategoryResolutionContext,
   resolveEffectiveCategory,
 } from "@mf-dashboard/db/shared/effective-category";
+import { amazonOrdersCacheSchema, getDemoAmazonOrders, type AmazonOrder } from "./amazon-orders";
 import { appleReceiptsCacheSchema, type AppleReceipt } from "./apple-receipts";
 import {
   budgetSchema,
@@ -120,6 +121,14 @@ export function readAppleReceipts(): AppleReceipt[] {
   if (env.DEMO_MODE === "true" || !env.APPLE_RECEIPTS_JSON_PATH) return [];
   const parsed = appleReceiptsCacheSchema.safeParse(json(env.APPLE_RECEIPTS_JSON_PATH));
   return parsed.success ? parsed.data.receipts : [];
+}
+
+export function readAmazonOrders(): AmazonOrder[] {
+  const env = process.env;
+  if (env.DEMO_MODE === "true") return getDemoAmazonOrders();
+  if (!env.AMAZON_ORDERS_JSON_PATH) return [];
+  const parsed = amazonOrdersCacheSchema.safeParse(json(env.AMAZON_ORDERS_JSON_PATH));
+  return parsed.success ? parsed.data.orders : [];
 }
 
 export function readMoney() {

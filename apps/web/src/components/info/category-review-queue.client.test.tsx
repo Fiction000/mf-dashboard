@@ -492,4 +492,171 @@ describe("CategoryReviewQueueClient", () => {
     fireEvent.click(screen.getByRole("button", { name: "ルール「ことら送金 user b」を削除" }));
     await waitFor(() => expect(screen.queryByText("ことら送金 user b")).toBeNull());
   });
+
+  it("shows matched Amazon order hints (total, digital, split) with 1-click accept and bulk high-confidence confirmation", async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(() =>
+        Promise.resolve(new Response(JSON.stringify({ mode: "ok" }), { status: 200 })),
+      );
+
+    const amazonItems: CategoryReviewQueueItem[] = [
+      {
+        mfId: "tx-amz-phys",
+        date: "2026-12-10",
+        amount: 1443,
+        type: "expense",
+        description: "AMAZON.CO.JP",
+        normalizedMerchant: "amazon.co.jp",
+        accountName: "Card A",
+        rawCategory: "日用品",
+        rawSubCategory: "日用品",
+        status: "opaque",
+        isOpaque: true,
+        confidence: 1,
+        topCandidates: [],
+        merchantTransactionCount: 3,
+      },
+      {
+        mfId: "tx-amz-dig",
+        date: "2026-12-11",
+        amount: 500,
+        type: "expense",
+        description: "Amazon Market Place",
+        normalizedMerchant: "amazon market place",
+        accountName: "Card A",
+        rawCategory: "未分類",
+        rawSubCategory: "未分類",
+        status: "opaque",
+        isOpaque: true,
+        confidence: 1,
+        topCandidates: [],
+        merchantTransactionCount: 1,
+      },
+      {
+        mfId: "tx-amz-split",
+        date: "2026-12-12",
+        amount: 1362,
+        type: "expense",
+        description: "アマゾン",
+        normalizedMerchant: "アマゾン",
+        accountName: "Card A",
+        rawCategory: "未分類",
+        rawSubCategory: "未分類",
+        status: "opaque",
+        isOpaque: true,
+        confidence: 1,
+        topCandidates: [],
+        merchantTransactionCount: 1,
+      },
+    ];
+
+    render(
+      <CategoryReviewQueueClient
+        initialItems={amazonItems}
+        taxonomy={{
+          ...taxonomy,
+          expense: [...taxonomy.expense, { category: "食費", subCategory: "食料品" }],
+        }}
+        amazonHints={{
+          "tx-amz-phys": {
+            matched: true,
+            orderDate: "2026-12-08",
+            dayDiff: 2,
+            kind: "physical",
+            matchType: "total",
+            confidence: "high",
+            orderTotalAmount: 1443,
+            orderItemCount: 1,
+            items: ["サンプル天然水 ラベルレス 2L×9本"],
+            recommendedCategory: "食費",
+            recommendedSubCategory: "食料品",
+            categoryMatchedByRule: true,
+          },
+          "tx-amz-dig": {
+            matched: true,
+            orderDate: "2026-12-11",
+            dayDiff: 0,
+            kind: "digital",
+            matchType: "total",
+            confidence: "high",
+            orderTotalAmount: 500,
+            orderItemCount: 1,
+            items: ["実践 TypeScript 入門 (Kindle版)"],
+            recommendedCategory: "教養・教育",
+            recommendedSubCategory: "書籍",
+            categoryMatchedByRule: true,
+          },
+          "tx-amz-split": {
+            matched: true,
+            orderDate: "2026-12-09",
+            dayDiff: 3,
+            kind: "physical",
+            matchType: "item_split",
+            confidence: "medium",
+            orderTotalAmount: 2916,
+            orderItemCount: 2,
+            items: ["サンプル ペーパータオル 6ロール"],
+            recommendedCategory: "日用品",
+            recommendedSubCategory: "日用品",
+            categoryMatchedByRule: true,
+          },
+        }}
+      />,
+    );
+
+    expect(screen.getByText("サンプル天然水 ラベルレス 2L×9本")).toBeTruthy();
+    expect(screen.getByText("実践 TypeScript 入門 (Kindle版)")).toBeTruthy();
+    expect(screen.getByText("サンプル ペーパータオル 6ロール")).toBeTruthy();
+    expect(screen.getByText(/注文合計 2,916円（全2点中の商品単価一致）/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /高信頼 2件を一括確定/ })).toBeTruthy();
+
+    // 1-click accept on split-charge Amazon item
+    fireEvent.click(screen.getByRole("button", { name: /日用品 \/ 日用品 で確定/ }));
+    await waitFor(() => expect(screen.queryByText("サンプル ペーパータオル 6ロール")).toBeNull());
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/categories/resolve",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          mode: "transaction",
+          mfId: "tx-amz-split",
+          category: "日用品",
+          subCategory: "日用品",
+          note: "Amazon注文(物理・分割): サンプル ペーパータオル 6ロール",
+        }),
+      }),
+    );
+
+    // Bulk confirm remaining 2 high-confidence total matches
+    fireEvent.click(screen.getByRole("button", { name: /高信頼 2件を一括確定/ }));
+    await waitFor(() =>
+      expect(
+        screen.getByText("確認が必要な明細はありません。すべてのカテゴリが解決済みです。"),
+      ).toBeTruthy(),
+    );
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "/api/categories/resolve",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          mode: "bulk_overrides",
+          entries: [
+            {
+              mfId: "tx-amz-phys",
+              category: "食費",
+              subCategory: "食料品",
+              note: "Amazon注文(物理): サンプル天然水 ラベルレス 2L×9本",
+            },
+            {
+              mfId: "tx-amz-dig",
+              category: "教養・教育",
+              subCategory: "書籍",
+              note: "Amazon注文(デジタル): 実践 TypeScript 入門 (Kindle版)",
+            },
+          ],
+        }),
+      }),
+    );
+  });
 });

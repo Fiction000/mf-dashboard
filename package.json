@@ -11,6 +11,7 @@
     "build:demo": "turbo build:demo",
     "classify:apply": "tsx scripts/classify-apply.ts",
     "sync:apple-receipts": "tsx scripts/sync-apple-receipts.ts",
+    "sync:amazon-orders": "tsx scripts/sync-amazon-orders.ts",
     "generate:demo-insights": "pnpm --filter @mf-dashboard/analytics generate:demo-insights",
     "db:clean": "rm -f data/moneyforward.db data/moneyforward.db-wal data/moneyforward.db-shm",
     "db:dev": "pnpm --filter @mf-dashboard/crawler dev:scrape",

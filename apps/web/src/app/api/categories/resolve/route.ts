@@ -26,6 +26,21 @@ const resolveBulkTransactionsSchema = z.object({
   note: z.string().trim().max(500).optional(),
 });
 
+const resolveBulkOverridesSchema = z.object({
+  mode: z.literal("bulk_overrides"),
+  entries: z
+    .array(
+      z.object({
+        mfId: z.string().trim().min(1).max(128),
+        category: z.string().trim().min(1).max(64),
+        subCategory: z.string().trim().min(1).max(64),
+        note: z.string().trim().max(500).optional(),
+      }),
+    )
+    .min(1)
+    .max(200),
+});
+
 const resolveMerchantRuleSchema = z.object({
   mode: z.literal("merchant_rule"),
   normalizedMerchant: z.string().trim().min(1).max(256),
@@ -43,6 +58,7 @@ const deleteMerchantRuleSchema = z.object({
 const resolveRequestSchema = z.discriminatedUnion("mode", [
   resolveTransactionSchema,
   resolveBulkTransactionsSchema,
+  resolveBulkOverridesSchema,
   resolveMerchantRuleSchema,
   deleteMerchantRuleSchema,
 ]);
@@ -103,6 +119,26 @@ export async function POST(request: Request) {
     revalidatePath("/", "layout");
     return NextResponse.json(
       { mode: "bulk_transaction", count: overrides.length, overrides },
+      { status: 200 },
+    );
+  }
+
+  if (data.mode === "bulk_overrides") {
+    const deduped = new Map<string, (typeof data.entries)[number]>();
+    for (const entry of data.entries) {
+      deduped.set(entry.mfId, entry);
+    }
+    const overrides = await resolveCategoryReviewTransactionsBulk(
+      Array.from(deduped.values()).map((entry) => ({
+        mfId: entry.mfId,
+        category: entry.category,
+        subCategory: entry.subCategory,
+        note: entry.note,
+      })),
+    );
+    revalidatePath("/", "layout");
+    return NextResponse.json(
+      { mode: "bulk_overrides", count: overrides.length, overrides },
       { status: 200 },
     );
   }
