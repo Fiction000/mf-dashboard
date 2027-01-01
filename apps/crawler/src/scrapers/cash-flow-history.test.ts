@@ -351,6 +351,66 @@ describe("extractCashFlowFromPage (empty period DOM fixtures)", () => {
       "csvLink=true, nonZeroTotals=false, emptyMessage=false",
     ],
     [
+      "div配下のhiddenな空状態文言",
+      `
+        ${headerAndSummary}
+        <div id="in-out">
+          <table id="cf-detail-table"><thead><tr><th>日付</th></tr></thead><tbody></tbody></table>
+          <div><p hidden>収入・支出履歴がありません。</p></div>
+        </div>
+        ${csvDownload}
+      `,
+      "csvLink=true, nonZeroTotals=false, emptyMessage=false",
+    ],
+    [
+      "div配下のaside内にある空状態文言",
+      `
+        ${headerAndSummary}
+        <div id="in-out">
+          <table id="cf-detail-table"><thead><tr><th>日付</th></tr></thead><tbody></tbody></table>
+          <div><aside>収入・支出履歴がありません。</aside></div>
+        </div>
+        ${csvDownload}
+      `,
+      "csvLink=true, nonZeroTotals=false, emptyMessage=false",
+    ],
+    [
+      "div配下のaria-hiddenな空状態文言",
+      `
+        ${headerAndSummary}
+        <div id="in-out">
+          <table id="cf-detail-table"><thead><tr><th>日付</th></tr></thead><tbody></tbody></table>
+          <div><p aria-hidden="true">収入・支出履歴がありません。</p></div>
+        </div>
+        ${csvDownload}
+      `,
+      "csvLink=true, nonZeroTotals=false, emptyMessage=false",
+    ],
+    [
+      "div配下のopacity:0な空状態文言",
+      `
+        ${headerAndSummary}
+        <div id="in-out">
+          <table id="cf-detail-table"><thead><tr><th>日付</th></tr></thead><tbody></tbody></table>
+          <div><p style="opacity: 0">収入・支出履歴がありません。</p></div>
+        </div>
+        ${csvDownload}
+      `,
+      "csvLink=true, nonZeroTotals=false, emptyMessage=false",
+    ],
+    [
+      "div配下の見出し要素内にある空状態文言",
+      `
+        ${headerAndSummary}
+        <div id="in-out">
+          <table id="cf-detail-table"><thead><tr><th>日付</th></tr></thead><tbody></tbody></table>
+          <div><h2>収入・支出履歴がありません。</h2></div>
+        </div>
+        ${csvDownload}
+      `,
+      "csvLink=true, nonZeroTotals=false, emptyMessage=false",
+    ],
+    [
       "非表示の詳細テーブルと表示中の空状態文言",
       `
         ${headerAndSummary}

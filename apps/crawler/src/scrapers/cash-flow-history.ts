@@ -44,12 +44,28 @@ export function isExactEmptyCashFlowNotice(text: string): boolean {
 }
 
 /**
- * Passed to locator.evaluate() — must be self-contained (no external references).
- * Restricts empty-state verification to the notice immediately following #cf-detail-table
- * (or its immediate wrapper) so unrelated <aside>, help, or heading sections cannot qualify.
+ * Passed to locator.evaluate() — must be self-contained with NO nested functions
+ * because tsx/esbuild injects __name() helpers into nested functions, which throws
+ * ReferenceError: __name is not defined inside Chromium.
  */
 function checkDetailTableEmptyNotice(table: Element, noticePatternSource: string): boolean {
-  const excludedTags = new Set(["ASIDE", "NAV", "FOOTER", "HEADER", "DIALOG"]);
+  const excludedTags = new Set([
+    "ASIDE",
+    "NAV",
+    "FOOTER",
+    "HEADER",
+    "DIALOG",
+    "SCRIPT",
+    "STYLE",
+    "TEMPLATE",
+    "NOSCRIPT",
+    "H1",
+    "H2",
+    "H3",
+    "H4",
+    "H5",
+    "H6",
+  ]);
   const excludedRoles = new Set([
     "complementary",
     "navigation",
@@ -61,56 +77,115 @@ function checkDetailTableEmptyNotice(table: Element, noticePatternSource: string
     "tooltip",
   ]);
   const ignoredTags = new Set(["SCRIPT", "STYLE", "TEMPLATE", "NOSCRIPT", "BR", "HR"]);
-  const headingTags = new Set(["H1", "H2", "H3", "H4", "H5", "H6"]);
   const boundaryAncestors = new Set(["BODY", "HTML", "MAIN", "ASIDE", "NAV", "FOOTER", "HEADER"]);
   const noticePattern = new RegExp(noticePatternSource);
 
-  const isExcluded = (el: Element): boolean => {
-    if (excludedTags.has(el.tagName)) return true;
-    const role = el.getAttribute("role")?.trim().toLowerCase();
-    return role ? excludedRoles.has(role) : false;
-  };
-
-  const isVisible = (el: Element): boolean => {
-    if (el instanceof HTMLElement && el.hidden) return false;
-    const style = window.getComputedStyle(el);
-    if (style.display === "none" || style.visibility === "hidden") return false;
-    if (typeof el.checkVisibility === "function") {
-      return el.checkVisibility({ visibilityProperty: true });
-    }
-    return el.getClientRects().length > 0;
-  };
-
-  const isEmptyNotice = (el: Element): boolean => {
-    const normalized = (el.textContent ?? "").replace(/\s+/g, " ").trim();
-    return noticePattern.test(normalized);
-  };
-
-  if (!isVisible(table)) return false;
+  const tableRole = table.getAttribute("role")?.trim().toLowerCase() ?? "";
+  if (excludedTags.has(table.tagName) || excludedRoles.has(tableRole)) return false;
+  if (table instanceof HTMLElement && table.hidden) return false;
+  if (table.getAttribute("aria-hidden")?.trim().toLowerCase() === "true") return false;
+  const tableStyle = window.getComputedStyle(table);
+  if (
+    tableStyle.display === "none" ||
+    tableStyle.visibility === "hidden" ||
+    Number.parseFloat(tableStyle.opacity) === 0
+  ) {
+    return false;
+  }
+  if (
+    typeof table.checkVisibility === "function" &&
+    !table.checkVisibility({ visibilityProperty: true, opacityProperty: true })
+  ) {
+    return false;
+  }
+  if (table.getClientRects().length === 0) return false;
 
   let current: Element | null = table;
   for (let depth = 0; depth < 2 && current; depth++) {
-    if (isExcluded(current)) return false;
+    const currentRole = current.getAttribute("role")?.trim().toLowerCase() ?? "";
+    if (excludedTags.has(current.tagName) || excludedRoles.has(currentRole)) return false;
+    if (current.getAttribute("aria-hidden")?.trim().toLowerCase() === "true") return false;
+
     let sibling = current.nextElementSibling;
     while (sibling) {
       if (ignoredTags.has(sibling.tagName)) {
         sibling = sibling.nextElementSibling;
         continue;
       }
-      if (isExcluded(sibling) || headingTags.has(sibling.tagName)) return false;
-      if (!isVisible(sibling)) {
+
+      const siblingRole = sibling.getAttribute("role")?.trim().toLowerCase() ?? "";
+      if (excludedTags.has(sibling.tagName) || excludedRoles.has(siblingRole)) return false;
+
+      let siblingHidden =
+        (sibling instanceof HTMLElement && sibling.hidden) ||
+        sibling.getAttribute("aria-hidden")?.trim().toLowerCase() === "true";
+      if (!siblingHidden) {
+        const siblingStyle = window.getComputedStyle(sibling);
+        siblingHidden =
+          siblingStyle.display === "none" ||
+          siblingStyle.visibility === "hidden" ||
+          Number.parseFloat(siblingStyle.opacity) === 0 ||
+          (typeof sibling.checkVisibility === "function" &&
+            !sibling.checkVisibility({ visibilityProperty: true, opacityProperty: true })) ||
+          sibling.getClientRects().length === 0;
+      }
+      if (siblingHidden) {
         sibling = sibling.nextElementSibling;
         continue;
       }
-      const normalized = (sibling.textContent ?? "").replace(/\s+/g, " ").trim();
+
+      const visibleParts: string[] = [];
+      const walker = document.createTreeWalker(sibling, NodeFilter.SHOW_TEXT);
+      let textNode = walker.nextNode();
+      while (textNode) {
+        const rawValue = textNode.nodeValue ?? "";
+        if (rawValue.trim().length > 0) {
+          let ancestor: Element | null = textNode.parentElement;
+          while (ancestor) {
+            const ancestorRole = ancestor.getAttribute("role")?.trim().toLowerCase() ?? "";
+            if (excludedTags.has(ancestor.tagName) || excludedRoles.has(ancestorRole)) {
+              return false;
+            }
+            if (ancestor instanceof HTMLElement && ancestor.hidden) return false;
+            if (ancestor.getAttribute("aria-hidden")?.trim().toLowerCase() === "true") {
+              return false;
+            }
+            const ancestorStyle = window.getComputedStyle(ancestor);
+            if (
+              ancestorStyle.display === "none" ||
+              ancestorStyle.visibility === "hidden" ||
+              Number.parseFloat(ancestorStyle.opacity) === 0
+            ) {
+              return false;
+            }
+            if (
+              typeof ancestor.checkVisibility === "function" &&
+              !ancestor.checkVisibility({ visibilityProperty: true, opacityProperty: true })
+            ) {
+              return false;
+            }
+            const rect = ancestor.getBoundingClientRect();
+            if (ancestor.getClientRects().length === 0 || (rect.width === 0 && rect.height === 0)) {
+              return false;
+            }
+            if (ancestor === sibling) break;
+            ancestor = ancestor.parentElement;
+          }
+          visibleParts.push(rawValue);
+        }
+        textNode = walker.nextNode();
+      }
+
+      const normalized = visibleParts.join("").replace(/\s+/g, " ").trim();
       if (!normalized) {
         sibling = sibling.nextElementSibling;
         continue;
       }
-      return isEmptyNotice(sibling);
+      return noticePattern.test(normalized);
     }
+
     const parent: Element | null = current.parentElement;
-    if (!parent || boundaryAncestors.has(parent.tagName) || isExcluded(parent)) return false;
+    if (!parent || boundaryAncestors.has(parent.tagName)) return false;
     current = parent;
   }
 
