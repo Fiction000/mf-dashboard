@@ -24,6 +24,8 @@ export const SUMMARY_COLUMNS = { INCOME: 0, EXPENSE: 2, BALANCE: 4 } as const;
 const TEXT_TIMEOUT = 1000;
 const SUMMARY_TIMEOUT = 3000;
 const CASH_FLOW_AJAX_STATE = "__mfDashboardCashFlowAjax";
+const EMPTY_CASH_FLOW_NOTICE_PATTERN =
+  /^収入・支出履歴がありません。(?:\s*金融機関を登録するかカレンダー内の\s*(?:✎|✏️?)?\s*マークを押してマニュアル入力してください。)?$/;
 const CASH_FLOW_AMOUNT_PATTERN =
   /^(?:(?:[+\-−▲][¥$]?)|(?:[¥$][+\-−▲]?))?(?:\d{1,3}(?:,\d{3})+|\d+)(?:円)?$/;
 
@@ -36,6 +38,168 @@ export function isSupportedCashFlowAmount(value: string): boolean {
   return CASH_FLOW_AMOUNT_PATTERN.test(normalized);
 }
 
+export function isExactEmptyCashFlowNotice(text: string): boolean {
+  const normalized = text.replace(/\s+/g, " ").trim();
+  return EMPTY_CASH_FLOW_NOTICE_PATTERN.test(normalized);
+}
+
+/**
+ * Passed to locator.evaluate() — must be self-contained with NO nested functions
+ * because tsx/esbuild injects __name() helpers into nested functions, which throws
+ * ReferenceError: __name is not defined inside Chromium.
+ */
+function checkDetailTableEmptyNotice(table: Element, noticePatternSource: string): boolean {
+  const excludedTags = new Set([
+    "ASIDE",
+    "NAV",
+    "FOOTER",
+    "HEADER",
+    "DIALOG",
+    "SCRIPT",
+    "STYLE",
+    "TEMPLATE",
+    "NOSCRIPT",
+    "H1",
+    "H2",
+    "H3",
+    "H4",
+    "H5",
+    "H6",
+  ]);
+  const excludedRoles = new Set([
+    "complementary",
+    "navigation",
+    "banner",
+    "contentinfo",
+    "dialog",
+    "alert",
+    "alertdialog",
+    "tooltip",
+  ]);
+  const ignoredTags = new Set(["SCRIPT", "STYLE", "TEMPLATE", "NOSCRIPT", "BR", "HR"]);
+  const boundaryAncestors = new Set(["BODY", "HTML", "MAIN", "ASIDE", "NAV", "FOOTER", "HEADER"]);
+  const noticePattern = new RegExp(noticePatternSource);
+
+  const tableRole = table.getAttribute("role")?.trim().toLowerCase() ?? "";
+  if (excludedTags.has(table.tagName) || excludedRoles.has(tableRole)) return false;
+  if (table instanceof HTMLElement && table.hidden) return false;
+  if (table.getAttribute("aria-hidden")?.trim().toLowerCase() === "true") return false;
+  const tableStyle = window.getComputedStyle(table);
+  if (
+    tableStyle.display === "none" ||
+    tableStyle.visibility === "hidden" ||
+    Number.parseFloat(tableStyle.opacity) === 0
+  ) {
+    return false;
+  }
+  if (
+    typeof table.checkVisibility === "function" &&
+    !table.checkVisibility({ visibilityProperty: true, opacityProperty: true })
+  ) {
+    return false;
+  }
+  if (table.getClientRects().length === 0) return false;
+
+  let current: Element | null = table;
+  for (let depth = 0; depth < 2 && current; depth++) {
+    const currentRole = current.getAttribute("role")?.trim().toLowerCase() ?? "";
+    if (excludedTags.has(current.tagName) || excludedRoles.has(currentRole)) return false;
+    if (current.getAttribute("aria-hidden")?.trim().toLowerCase() === "true") return false;
+
+    let sibling = current.nextElementSibling;
+    while (sibling) {
+      if (ignoredTags.has(sibling.tagName)) {
+        sibling = sibling.nextElementSibling;
+        continue;
+      }
+
+      const siblingRole = sibling.getAttribute("role")?.trim().toLowerCase() ?? "";
+      if (excludedTags.has(sibling.tagName) || excludedRoles.has(siblingRole)) return false;
+
+      let siblingHidden =
+        (sibling instanceof HTMLElement && sibling.hidden) ||
+        sibling.getAttribute("aria-hidden")?.trim().toLowerCase() === "true";
+      if (!siblingHidden) {
+        const siblingStyle = window.getComputedStyle(sibling);
+        siblingHidden =
+          siblingStyle.display === "none" ||
+          siblingStyle.visibility === "hidden" ||
+          Number.parseFloat(siblingStyle.opacity) === 0 ||
+          (typeof sibling.checkVisibility === "function" &&
+            !sibling.checkVisibility({ visibilityProperty: true, opacityProperty: true })) ||
+          sibling.getClientRects().length === 0;
+      }
+      if (siblingHidden) {
+        sibling = sibling.nextElementSibling;
+        continue;
+      }
+
+      const visibleParts: string[] = [];
+      const walker = document.createTreeWalker(sibling, NodeFilter.SHOW_TEXT);
+      let textNode = walker.nextNode();
+      while (textNode) {
+        const rawValue = textNode.nodeValue ?? "";
+        if (rawValue.trim().length > 0) {
+          let ancestor: Element | null = textNode.parentElement;
+          while (ancestor) {
+            const ancestorRole = ancestor.getAttribute("role")?.trim().toLowerCase() ?? "";
+            if (excludedTags.has(ancestor.tagName) || excludedRoles.has(ancestorRole)) {
+              return false;
+            }
+            if (ancestor instanceof HTMLElement && ancestor.hidden) return false;
+            if (ancestor.getAttribute("aria-hidden")?.trim().toLowerCase() === "true") {
+              return false;
+            }
+            const ancestorStyle = window.getComputedStyle(ancestor);
+            if (
+              ancestorStyle.display === "none" ||
+              ancestorStyle.visibility === "hidden" ||
+              Number.parseFloat(ancestorStyle.opacity) === 0
+            ) {
+              return false;
+            }
+            if (
+              typeof ancestor.checkVisibility === "function" &&
+              !ancestor.checkVisibility({ visibilityProperty: true, opacityProperty: true })
+            ) {
+              return false;
+            }
+            const rect = ancestor.getBoundingClientRect();
+            if (ancestor.getClientRects().length === 0 || (rect.width === 0 && rect.height === 0)) {
+              return false;
+            }
+            if (ancestor === sibling) break;
+            ancestor = ancestor.parentElement;
+          }
+          visibleParts.push(rawValue);
+        }
+        textNode = walker.nextNode();
+      }
+
+      const normalized = visibleParts.join("").replace(/\s+/g, " ").trim();
+      if (!normalized) {
+        sibling = sibling.nextElementSibling;
+        continue;
+      }
+      return noticePattern.test(normalized);
+    }
+
+    const parent: Element | null = current.parentElement;
+    if (!parent || boundaryAncestors.has(parent.tagName)) return false;
+    current = parent;
+  }
+
+  return false;
+}
+
+async function hasVisibleEmptyCashFlowMessage(page: Page): Promise<boolean> {
+  const detailTable = page.locator("#cf-detail-table");
+  if ((await detailTable.count()) !== 1) return false;
+  return detailTable
+    .first()
+    .evaluate(checkDetailTableEmptyNotice, EMPTY_CASH_FLOW_NOTICE_PATTERN.source);
+}
+
 export async function verifyCashFlowRowsComplete(
   page: Page,
   detailCount: number,
@@ -43,10 +207,15 @@ export async function verifyCashFlowRowsComplete(
 ): Promise<void> {
   if (detailCount > 0) return;
 
+  const hasZeroTotals =
+    totals.length > 0 && totals.every((total) => Number.isFinite(total) && total === 0);
+  const hasEmptyMessage = await hasVisibleEmptyCashFlowMessage(page);
+  if (hasZeroTotals && hasEmptyMessage) return;
+
   const hasCsvLink = (await page.locator("a[href*='/cf/csv']").count()) > 0;
-  if (hasCsvLink || totals.some((total) => total !== 0)) {
-    throw new Error("Could not verify an explicit empty cash flow period");
-  }
+  throw new Error(
+    `Could not verify an explicit empty cash flow period (csvLink=${hasCsvLink}, nonZeroTotals=${!hasZeroTotals}, emptyMessage=${hasEmptyMessage})`,
+  );
 }
 
 export function parseCashFlowMonthHeader(headerText: string | null): string | null {

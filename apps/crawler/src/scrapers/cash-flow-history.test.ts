@@ -1,8 +1,10 @@
-import type { Locator, Page } from "playwright";
-import { describe, expect, test, vi } from "vitest";
+import type { Browser, Locator, Page } from "playwright";
+import { afterAll, describe, expect, test, vi } from "vitest";
+import { launchCrawlerChromium } from "../browser/launch.js";
 import {
   buildMonthRange,
   extractCashFlowFromPage,
+  isExactEmptyCashFlowNotice,
   isSupportedCashFlowAmount,
   parseDetailRow,
   resolveCashFlowDate,
@@ -67,38 +69,385 @@ describe("isSupportedCashFlowAmount", () => {
   );
 });
 
-describe("verifyCashFlowRowsComplete", () => {
-  test("0件でもCSVリンクがなく集計値が0なら明示的な空期間として受け入れる", async () => {
-    const page = {
-      locator: vi.fn<() => { count: () => Promise<number> }>().mockReturnValue({
-        count: vi.fn<() => Promise<number>>().mockResolvedValue(0),
-      }),
-    } as unknown as Page;
+function createDetailTableLocator(hasEmptyNotice: boolean, count = 1): Locator {
+  let detailTable: Locator;
+  detailTable = {
+    count: vi.fn<() => Promise<number>>().mockResolvedValue(count),
+    first: vi.fn<() => Locator>(() => detailTable),
+    waitFor: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
+    evaluate: vi.fn<() => Promise<boolean>>().mockResolvedValue(hasEmptyNotice),
+  } as unknown as Locator;
+  return detailTable;
+}
 
-    await expect(verifyCashFlowRowsComplete(page, 0, [0, 0, 0])).resolves.toBeUndefined();
+describe("isExactEmptyCashFlowNotice", () => {
+  test.each([
+    "収入・支出履歴がありません。",
+    "収入・支出履歴がありません。金融機関を登録するかカレンダー内の ✎ マークを押してマニュアル入力してください。",
+    "収入・支出履歴がありません。金融機関を登録するかカレンダー内の マークを押してマニュアル入力してください。",
+    "  収入・支出履歴がありません。\n  金融機関を登録するかカレンダー内の\n  ✏️\n  マークを押してマニュアル入力してください。  ",
+  ])("%j を明示的な空状態文言として受け入れる", (text) => {
+    expect(isExactEmptyCashFlowNotice(text)).toBe(true);
   });
 
   test.each([
-    [1, [0, 0, 0]],
-    [0, [1, 0, 1]],
-  ])("CSVリンク数 %i と集計値 %j の0件表示を完全とは扱わない", async (csvLinks, totals) => {
-    const page = {
-      locator: vi.fn<() => { count: () => Promise<number> }>().mockReturnValue({
-        count: vi.fn<() => Promise<number>>().mockResolvedValue(csvLinks),
-      }),
-    } as unknown as Page;
+    "",
+    "収入・支出履歴がありません",
+    "「収入・支出履歴がありません」と表示されたらヘルプを確認してください",
+    "※収入・支出履歴がありません。ヘルプをご確認ください。",
+    "収入・支出履歴がありません。別のエラーが発生しました。",
+  ])("%j を空状態文言として扱わない", (text) => {
+    expect(isExactEmptyCashFlowNotice(text)).toBe(false);
+  });
+});
 
-    await expect(verifyCashFlowRowsComplete(page, 0, totals)).rejects.toThrow(
-      "explicit empty cash flow period",
-    );
+describe("verifyCashFlowRowsComplete", () => {
+  test.each([
+    ["CSVリンクあり(月初空月)", 1],
+    ["CSVリンクなし(空月)", 0],
+  ])(
+    "%s でも集計値が0かつ詳細テーブル直後の空状態文言があれば受け入れる",
+    async (_label, csvLinks) => {
+      const evaluate = vi.fn<() => Promise<boolean>>().mockResolvedValue(true);
+      let detailTable: Locator;
+      detailTable = {
+        count: vi.fn<() => Promise<number>>().mockResolvedValue(1),
+        first: vi.fn<() => Locator>(() => detailTable),
+        waitFor: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
+        evaluate,
+      } as unknown as Locator;
+      const page = {
+        locator: vi.fn<(selector: string) => Locator>().mockImplementation((selector) => {
+          if (selector === "#cf-detail-table") return detailTable;
+          return {
+            count: vi.fn<() => Promise<number>>().mockResolvedValue(csvLinks),
+          } as unknown as Locator;
+        }),
+      } as unknown as Page;
+
+      await expect(verifyCashFlowRowsComplete(page, 0, [0, 0, 0])).resolves.toBeUndefined();
+      expect(evaluate).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  test.each([
+    [
+      "CSVリンクあり・空状態なし",
+      1,
+      [0, 0, 0],
+      1,
+      false,
+      "csvLink=true, nonZeroTotals=false, emptyMessage=false",
+    ],
+    [
+      "CSVリンクなし・空状態なし",
+      0,
+      [0, 0, 0],
+      1,
+      false,
+      "csvLink=false, nonZeroTotals=false, emptyMessage=false",
+    ],
+    [
+      "詳細テーブルが存在しない",
+      0,
+      [0, 0, 0],
+      0,
+      true,
+      "csvLink=false, nonZeroTotals=false, emptyMessage=false",
+    ],
+    [
+      "詳細テーブルが重複している",
+      0,
+      [0, 0, 0],
+      2,
+      true,
+      "csvLink=false, nonZeroTotals=false, emptyMessage=false",
+    ],
+    [
+      "CSVリンクなし・集計値が非0",
+      0,
+      [1, 0, 1],
+      1,
+      true,
+      "csvLink=false, nonZeroTotals=true, emptyMessage=true",
+    ],
+    [
+      "CSVリンクあり・集計値が非0",
+      1,
+      [100, 0, 100],
+      1,
+      true,
+      "csvLink=true, nonZeroTotals=true, emptyMessage=true",
+    ],
+    [
+      "集計値が非有限",
+      0,
+      [Number.NaN, 0, 0],
+      1,
+      true,
+      "csvLink=false, nonZeroTotals=true, emptyMessage=true",
+    ],
+    ["集計値が空配列", 0, [], 1, true, "csvLink=false, nonZeroTotals=true, emptyMessage=true"],
+  ])(
+    "%s の0件表示は拒否する",
+    async (_label, csvLinks, totals, tableCount, hasEmptyNotice, expectedDetails) => {
+      const detailTable = createDetailTableLocator(hasEmptyNotice, tableCount);
+      const page = {
+        locator: vi.fn<(selector: string) => Locator>().mockImplementation((selector) => {
+          if (selector === "#cf-detail-table") return detailTable;
+          return {
+            count: vi.fn<() => Promise<number>>().mockResolvedValue(csvLinks),
+          } as unknown as Locator;
+        }),
+      } as unknown as Page;
+
+      await expect(verifyCashFlowRowsComplete(page, 0, totals)).rejects.toThrow(
+        `Could not verify an explicit empty cash flow period (${expectedDetails})`,
+      );
+    },
+  );
+
+  test("詳細行が存在する場合は空期間チェックを行わない", async () => {
+    const locator = vi.fn<(selector: string) => Locator>();
+    const page = { locator } as unknown as Page;
+
+    await expect(verifyCashFlowRowsComplete(page, 1, [1000, 0, 1000])).resolves.toBeUndefined();
+    expect(locator).not.toHaveBeenCalled();
+  });
+});
+
+// Exception per AGENTS.md crawler test layering: verifies DOM-scoped empty-state vs.
+// unrelated <aside>/loading/hidden failure branches that cannot be safely triggered in read-only E2E.
+describe("extractCashFlowFromPage (empty period DOM fixtures)", () => {
+  let browser: Browser | undefined;
+
+  afterAll(async () => {
+    await browser?.close();
+    browser = undefined;
+  });
+
+  async function renderCashFlowHtml(bodyHtml: string): Promise<Page> {
+    browser ??= await launchCrawlerChromium({ headless: true });
+    const page = await browser.newPage();
+    await page.setContent(`<!doctype html><html><body>${bodyHtml}</body></html>`);
+    return page;
+  }
+
+  const headerAndSummary = `
+    <div class="fc-header-title"><h2>2027/1/1 - 2027/1/31</h2></div>
+    <table id="monthly_total_table_kakeibo">
+      <tbody><tr><td>0円</td><td>-</td><td>0円</td><td>=</td><td>0円</td></tr></tbody>
+    </table>
+  `;
+  const csvDownload = `<a href="/cf/csv?from=2027%2F01%2F01&month=1&year=2027">ダウンロード</a>`;
+
+  test("2027-01-01 のような月初空月(0円集計・CSVリンクあり・テーブル直後の空状態文言)を0件として返す", async () => {
+    const page = await renderCashFlowHtml(`
+      ${headerAndSummary}
+      <div id="in-out">
+        <table id="cf-detail-table"><thead><tr><th>日付</th></tr></thead><tbody></tbody></table>
+        <p>収入・支出履歴がありません。金融機関を登録するかカレンダー内の <i class="icon-pencil"></i> マークを押してマニュアル入力してください。</p>
+      </div>
+      <section><h3>家計簿データの出力</h3>${csvDownload}</section>
+    `);
+    try {
+      await expect(extractCashFlowFromPage(page)).resolves.toEqual({
+        month: "2027-01",
+        periodStart: "2027-01-01",
+        periodEnd: "2027-01-31",
+        isComplete: true,
+        totalIncome: 0,
+        totalExpense: 0,
+        balance: 0,
+        items: [],
+      });
+    } finally {
+      await page.close();
+    }
+  });
+
+  test("1階層wrapper内の空テーブル直後に空状態文言がありCSVリンクがなくても0件として返す", async () => {
+    const page = await renderCashFlowHtml(`
+      ${headerAndSummary}
+      <div id="in-out">
+        <div class="table-wrap">
+          <table id="cf-detail-table"><thead><tr><th>日付</th></tr></thead><tbody></tbody></table>
+        </div>
+        <div class="empty-notice"><p>収入・支出履歴がありません。金融機関を登録するかカレンダー内の <span>✎</span> マークを押してマニュアル入力してください。</p></div>
+      </div>
+    `);
+    try {
+      await expect(extractCashFlowFromPage(page)).resolves.toMatchObject({
+        month: "2027-01",
+        isComplete: true,
+        items: [],
+      });
+    } finally {
+      await page.close();
+    }
+  });
+
+  test.each([
+    [
+      "読み込み中テーブルと無関係なasideの引用文言",
+      `
+        ${headerAndSummary}
+        <div id="in-out">
+          <table id="cf-detail-table"><thead><tr><th>日付</th></tr></thead><tbody></tbody></table>
+        </div>
+        <aside>「収入・支出履歴がありません」と表示されたらヘルプを確認してください</aside>
+        ${csvDownload}
+      `,
+      "csvLink=true, nonZeroTotals=false, emptyMessage=false",
+    ],
+    [
+      "テーブル直後のasideに完全一致文言があっても拒否する",
+      `
+        ${headerAndSummary}
+        <div id="in-out">
+          <table id="cf-detail-table"><thead><tr><th>日付</th></tr></thead><tbody></tbody></table>
+          <aside>収入・支出履歴がありません。</aside>
+        </div>
+        ${csvDownload}
+      `,
+      "csvLink=true, nonZeroTotals=false, emptyMessage=false",
+    ],
+    [
+      "テーブルと空状態文言の間に読み込み中要素がある",
+      `
+        ${headerAndSummary}
+        <div id="in-out">
+          <table id="cf-detail-table"><thead><tr><th>日付</th></tr></thead><tbody></tbody></table>
+          <div class="loading">読み込み中...</div>
+          <p>収入・支出履歴がありません。</p>
+        </div>
+        ${csvDownload}
+      `,
+      "csvLink=true, nonZeroTotals=false, emptyMessage=false",
+    ],
+    [
+      "別セクションの見出しをまたいだ空状態文言",
+      `
+        ${headerAndSummary}
+        <div id="in-out">
+          <table id="cf-detail-table"><thead><tr><th>日付</th></tr></thead><tbody></tbody></table>
+          <h2>家計簿データの出力</h2>
+          <p>収入・支出履歴がありません。</p>
+        </div>
+        ${csvDownload}
+      `,
+      "csvLink=true, nonZeroTotals=false, emptyMessage=false",
+    ],
+    [
+      "非表示の空状態文言のみ",
+      `
+        ${headerAndSummary}
+        <div id="in-out">
+          <table id="cf-detail-table"><thead><tr><th>日付</th></tr></thead><tbody></tbody></table>
+          <p style="display: none">収入・支出履歴がありません。</p>
+        </div>
+        ${csvDownload}
+      `,
+      "csvLink=true, nonZeroTotals=false, emptyMessage=false",
+    ],
+    [
+      "div配下のhiddenな空状態文言",
+      `
+        ${headerAndSummary}
+        <div id="in-out">
+          <table id="cf-detail-table"><thead><tr><th>日付</th></tr></thead><tbody></tbody></table>
+          <div><p hidden>収入・支出履歴がありません。</p></div>
+        </div>
+        ${csvDownload}
+      `,
+      "csvLink=true, nonZeroTotals=false, emptyMessage=false",
+    ],
+    [
+      "div配下のaside内にある空状態文言",
+      `
+        ${headerAndSummary}
+        <div id="in-out">
+          <table id="cf-detail-table"><thead><tr><th>日付</th></tr></thead><tbody></tbody></table>
+          <div><aside>収入・支出履歴がありません。</aside></div>
+        </div>
+        ${csvDownload}
+      `,
+      "csvLink=true, nonZeroTotals=false, emptyMessage=false",
+    ],
+    [
+      "div配下のaria-hiddenな空状態文言",
+      `
+        ${headerAndSummary}
+        <div id="in-out">
+          <table id="cf-detail-table"><thead><tr><th>日付</th></tr></thead><tbody></tbody></table>
+          <div><p aria-hidden="true">収入・支出履歴がありません。</p></div>
+        </div>
+        ${csvDownload}
+      `,
+      "csvLink=true, nonZeroTotals=false, emptyMessage=false",
+    ],
+    [
+      "div配下のopacity:0な空状態文言",
+      `
+        ${headerAndSummary}
+        <div id="in-out">
+          <table id="cf-detail-table"><thead><tr><th>日付</th></tr></thead><tbody></tbody></table>
+          <div><p style="opacity: 0">収入・支出履歴がありません。</p></div>
+        </div>
+        ${csvDownload}
+      `,
+      "csvLink=true, nonZeroTotals=false, emptyMessage=false",
+    ],
+    [
+      "div配下の見出し要素内にある空状態文言",
+      `
+        ${headerAndSummary}
+        <div id="in-out">
+          <table id="cf-detail-table"><thead><tr><th>日付</th></tr></thead><tbody></tbody></table>
+          <div><h2>収入・支出履歴がありません。</h2></div>
+        </div>
+        ${csvDownload}
+      `,
+      "csvLink=true, nonZeroTotals=false, emptyMessage=false",
+    ],
+    [
+      "非表示の詳細テーブルと表示中の空状態文言",
+      `
+        ${headerAndSummary}
+        <div id="in-out">
+          <table id="cf-detail-table" style="display: none"><thead><tr><th>日付</th></tr></thead><tbody></tbody></table>
+          <p>収入・支出履歴がありません。</p>
+        </div>
+        ${csvDownload}
+      `,
+      "csvLink=true, nonZeroTotals=false, emptyMessage=false",
+    ],
+    [
+      "空状態文言が一切ない壊れたページ",
+      `
+        ${headerAndSummary}
+        <div id="in-out">
+          <table id="cf-detail-table"><thead><tr><th>日付</th></tr></thead><tbody></tbody></table>
+        </div>
+        ${csvDownload}
+      `,
+      "csvLink=true, nonZeroTotals=false, emptyMessage=false",
+    ],
+  ])("%s は拒否する", async (_label, bodyHtml, expectedDetails) => {
+    const page = await renderCashFlowHtml(bodyHtml);
+    try {
+      await expect(extractCashFlowFromPage(page)).rejects.toThrow(
+        `Could not verify an explicit empty cash flow period (${expectedDetails})`,
+      );
+    } finally {
+      await page.close();
+    }
   });
 });
 
 describe("scrapeCashFlowHistory", () => {
   test("前月 navigation の失敗を対象月の callback に通知する", async () => {
-    const detailTable = {
-      waitFor: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
-    } as unknown as Locator;
+    const detailTable = createDetailTableLocator(true);
     let csvLink: Locator;
     csvLink = {
       first: vi.fn<() => Locator>(() => csvLink),
@@ -181,6 +530,7 @@ describe("scrapeCashFlowHistory", () => {
     const previousButton = self({
       click: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
     });
+    const detailTable = createDetailTableLocator(true);
     const page = {
       goto: vi.fn<() => Promise<null>>().mockResolvedValue(null),
       evaluate: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
@@ -191,9 +541,7 @@ describe("scrapeCashFlowHistory", () => {
           .mockResolvedValue(new Error("response body failed")),
       }),
       locator: vi.fn<(selector: string) => unknown>((selector) => {
-        if (selector === "#cf-detail-table") {
-          return { waitFor: vi.fn<() => Promise<void>>().mockResolvedValue(undefined) };
-        }
+        if (selector === "#cf-detail-table") return detailTable;
         if (selector === "a[href*='/cf/csv']") return csvLink;
         if (selector === ".fc-header-title h2") return monthHeader;
         if (selector === "#monthly_total_table_kakeibo tbody tr") return summaryRows;

@@ -71,8 +71,12 @@ describe("getCashFlow", () => {
       count: vi.fn<() => Promise<number>>().mockResolvedValue(0),
     } as unknown as Locator;
 
-    const detailTable = {
+    let detailTable: Locator;
+    detailTable = {
+      count: vi.fn<() => Promise<number>>().mockResolvedValue(1),
+      first: vi.fn<() => Locator>(() => detailTable),
       waitFor: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
+      evaluate: vi.fn<() => Promise<boolean>>().mockResolvedValue(true),
     } as unknown as Locator;
     const clickToday = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
     let todayButton: Locator;
@@ -139,8 +143,12 @@ describe("getCashFlow", () => {
       count: vi.fn<() => Promise<number>>().mockResolvedValue(0),
     } as unknown as Locator;
 
-    const detailTable = {
+    let detailTable: Locator;
+    detailTable = {
+      count: vi.fn<() => Promise<number>>().mockResolvedValue(1),
+      first: vi.fn<() => Locator>(() => detailTable),
       waitFor: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
+      evaluate: vi.fn<() => Promise<boolean>>().mockResolvedValue(true),
     } as unknown as Locator;
     let todayButton: Locator;
     todayButton = {
