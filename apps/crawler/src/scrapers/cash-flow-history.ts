@@ -24,7 +24,8 @@ export const SUMMARY_COLUMNS = { INCOME: 0, EXPENSE: 2, BALANCE: 4 } as const;
 const TEXT_TIMEOUT = 1000;
 const SUMMARY_TIMEOUT = 3000;
 const CASH_FLOW_AJAX_STATE = "__mfDashboardCashFlowAjax";
-const EMPTY_CASH_FLOW_MESSAGE = "収入・支出履歴がありません";
+const EMPTY_CASH_FLOW_NOTICE_PATTERN =
+  /^収入・支出履歴がありません。(?:\s*金融機関を登録するかカレンダー内の\s*(?:✎|✏️?)?\s*マークを押してマニュアル入力してください。)?$/;
 const CASH_FLOW_AMOUNT_PATTERN =
   /^(?:(?:[+\-−▲][¥$]?)|(?:[¥$][+\-−▲]?))?(?:\d{1,3}(?:,\d{3})+|\d+)(?:円)?$/;
 
@@ -37,13 +38,91 @@ export function isSupportedCashFlowAmount(value: string): boolean {
   return CASH_FLOW_AMOUNT_PATTERN.test(normalized);
 }
 
-async function hasVisibleEmptyCashFlowMessage(page: Page): Promise<boolean> {
-  const matches = page.getByText(EMPTY_CASH_FLOW_MESSAGE);
-  const count = await matches.count();
-  for (let i = 0; i < count; i++) {
-    if (await matches.nth(i).isVisible()) return true;
+export function isExactEmptyCashFlowNotice(text: string): boolean {
+  const normalized = text.replace(/\s+/g, " ").trim();
+  return EMPTY_CASH_FLOW_NOTICE_PATTERN.test(normalized);
+}
+
+/**
+ * Passed to locator.evaluate() — must be self-contained (no external references).
+ * Restricts empty-state verification to the notice immediately following #cf-detail-table
+ * (or its immediate wrapper) so unrelated <aside>, help, or heading sections cannot qualify.
+ */
+function checkDetailTableEmptyNotice(table: Element, noticePatternSource: string): boolean {
+  const excludedTags = new Set(["ASIDE", "NAV", "FOOTER", "HEADER", "DIALOG"]);
+  const excludedRoles = new Set([
+    "complementary",
+    "navigation",
+    "banner",
+    "contentinfo",
+    "dialog",
+    "alert",
+    "alertdialog",
+    "tooltip",
+  ]);
+  const ignoredTags = new Set(["SCRIPT", "STYLE", "TEMPLATE", "NOSCRIPT", "BR", "HR"]);
+  const headingTags = new Set(["H1", "H2", "H3", "H4", "H5", "H6"]);
+  const boundaryAncestors = new Set(["BODY", "HTML", "MAIN", "ASIDE", "NAV", "FOOTER", "HEADER"]);
+  const noticePattern = new RegExp(noticePatternSource);
+
+  const isExcluded = (el: Element): boolean => {
+    if (excludedTags.has(el.tagName)) return true;
+    const role = el.getAttribute("role")?.trim().toLowerCase();
+    return role ? excludedRoles.has(role) : false;
+  };
+
+  const isVisible = (el: Element): boolean => {
+    if (el instanceof HTMLElement && el.hidden) return false;
+    const style = window.getComputedStyle(el);
+    if (style.display === "none" || style.visibility === "hidden") return false;
+    if (typeof el.checkVisibility === "function") {
+      return el.checkVisibility({ visibilityProperty: true });
+    }
+    return el.getClientRects().length > 0;
+  };
+
+  const isEmptyNotice = (el: Element): boolean => {
+    const normalized = (el.textContent ?? "").replace(/\s+/g, " ").trim();
+    return noticePattern.test(normalized);
+  };
+
+  if (!isVisible(table)) return false;
+
+  let current: Element | null = table;
+  for (let depth = 0; depth < 2 && current; depth++) {
+    if (isExcluded(current)) return false;
+    let sibling = current.nextElementSibling;
+    while (sibling) {
+      if (ignoredTags.has(sibling.tagName)) {
+        sibling = sibling.nextElementSibling;
+        continue;
+      }
+      if (isExcluded(sibling) || headingTags.has(sibling.tagName)) return false;
+      if (!isVisible(sibling)) {
+        sibling = sibling.nextElementSibling;
+        continue;
+      }
+      const normalized = (sibling.textContent ?? "").replace(/\s+/g, " ").trim();
+      if (!normalized) {
+        sibling = sibling.nextElementSibling;
+        continue;
+      }
+      return isEmptyNotice(sibling);
+    }
+    const parent: Element | null = current.parentElement;
+    if (!parent || boundaryAncestors.has(parent.tagName) || isExcluded(parent)) return false;
+    current = parent;
   }
+
   return false;
+}
+
+async function hasVisibleEmptyCashFlowMessage(page: Page): Promise<boolean> {
+  const detailTable = page.locator("#cf-detail-table");
+  if ((await detailTable.count()) !== 1) return false;
+  return detailTable
+    .first()
+    .evaluate(checkDetailTableEmptyNotice, EMPTY_CASH_FLOW_NOTICE_PATTERN.source);
 }
 
 export async function verifyCashFlowRowsComplete(
