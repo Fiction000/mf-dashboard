@@ -67,29 +67,179 @@ describe("isSupportedCashFlowAmount", () => {
   );
 });
 
-describe("verifyCashFlowRowsComplete", () => {
-  test("0件でもCSVリンクがなく集計値が0なら明示的な空期間として受け入れる", async () => {
-    const page = {
-      locator: vi.fn<() => { count: () => Promise<number> }>().mockReturnValue({
-        count: vi.fn<() => Promise<number>>().mockResolvedValue(0),
-      }),
-    } as unknown as Page;
+function createEmptyMessageLocator(visibilities: readonly boolean[]): Locator {
+  return {
+    count: vi.fn<() => Promise<number>>().mockResolvedValue(visibilities.length),
+    nth: vi.fn<(index: number) => Locator>((index) => {
+      return {
+        isVisible: vi.fn<() => Promise<boolean>>().mockResolvedValue(visibilities[index] ?? false),
+      } as unknown as Locator;
+    }),
+  } as unknown as Locator;
+}
 
-    await expect(verifyCashFlowRowsComplete(page, 0, [0, 0, 0])).resolves.toBeUndefined();
-  });
+describe("verifyCashFlowRowsComplete", () => {
+  test.each([
+    ["CSVリンクあり(月初空月)", 1, [true]],
+    ["CSVリンクなし(空月)", 0, [true]],
+    ["非表示要素の後に表示中の空メッセージあり", 1, [false, true]],
+  ])(
+    "%s でも集計値が0かつ空状態メッセージが表示されていれば受け入れる",
+    async (_label, csvLinks, visibilities) => {
+      const getByText = vi
+        .fn<(text: string) => Locator>()
+        .mockReturnValue(createEmptyMessageLocator(visibilities));
+      const page = {
+        getByText,
+        locator: vi.fn<() => { count: () => Promise<number> }>().mockReturnValue({
+          count: vi.fn<() => Promise<number>>().mockResolvedValue(csvLinks),
+        }),
+      } as unknown as Page;
+
+      await expect(verifyCashFlowRowsComplete(page, 0, [0, 0, 0])).resolves.toBeUndefined();
+      expect(getByText).toHaveBeenCalledWith("収入・支出履歴がありません");
+    },
+  );
 
   test.each([
-    [1, [0, 0, 0]],
-    [0, [1, 0, 1]],
-  ])("CSVリンク数 %i と集計値 %j の0件表示を完全とは扱わない", async (csvLinks, totals) => {
+    [
+      "CSVリンクあり・空メッセージなし",
+      1,
+      [0, 0, 0],
+      [],
+      "csvLink=true, nonZeroTotals=false, emptyMessage=false",
+    ],
+    [
+      "CSVリンクなし・空メッセージなし",
+      0,
+      [0, 0, 0],
+      [],
+      "csvLink=false, nonZeroTotals=false, emptyMessage=false",
+    ],
+    [
+      "非表示の空メッセージのみ",
+      0,
+      [0, 0, 0],
+      [false],
+      "csvLink=false, nonZeroTotals=false, emptyMessage=false",
+    ],
+    [
+      "CSVリンクなし・集計値が非0",
+      0,
+      [1, 0, 1],
+      [true],
+      "csvLink=false, nonZeroTotals=true, emptyMessage=true",
+    ],
+    [
+      "CSVリンクあり・集計値が非0",
+      1,
+      [100, 0, 100],
+      [true],
+      "csvLink=true, nonZeroTotals=true, emptyMessage=true",
+    ],
+    [
+      "集計値が非有限",
+      0,
+      [Number.NaN, 0, 0],
+      [true],
+      "csvLink=false, nonZeroTotals=true, emptyMessage=true",
+    ],
+    ["集計値が空配列", 0, [], [true], "csvLink=false, nonZeroTotals=true, emptyMessage=true"],
+  ])("%s の0件表示は拒否する", async (_label, csvLinks, totals, visibilities, expectedDetails) => {
     const page = {
+      getByText: vi
+        .fn<(text: string) => Locator>()
+        .mockReturnValue(createEmptyMessageLocator(visibilities)),
       locator: vi.fn<() => { count: () => Promise<number> }>().mockReturnValue({
         count: vi.fn<() => Promise<number>>().mockResolvedValue(csvLinks),
       }),
     } as unknown as Page;
 
     await expect(verifyCashFlowRowsComplete(page, 0, totals)).rejects.toThrow(
-      "explicit empty cash flow period",
+      `Could not verify an explicit empty cash flow period (${expectedDetails})`,
+    );
+  });
+
+  test("詳細行が存在する場合は空期間チェックを行わない", async () => {
+    const getByText = vi.fn<(text: string) => Locator>();
+    const page = { getByText } as unknown as Page;
+
+    await expect(verifyCashFlowRowsComplete(page, 1, [1000, 0, 1000])).resolves.toBeUndefined();
+    expect(getByText).not.toHaveBeenCalled();
+  });
+});
+
+describe("extractCashFlowFromPage (empty period)", () => {
+  function createEmptyCashFlowPage(visibilities: readonly boolean[], csvLinkCount = 1): Page {
+    let monthHeader: Locator;
+    monthHeader = {
+      first: vi.fn<() => Locator>(() => monthHeader),
+      count: vi.fn<() => Promise<number>>().mockResolvedValue(1),
+      textContent: vi.fn<() => Promise<string | null>>().mockResolvedValue("2027/1/1 - 2027/1/31"),
+    } as unknown as Locator;
+    let csvLink: Locator;
+    csvLink = {
+      first: vi.fn<() => Locator>(() => csvLink),
+      count: vi.fn<() => Promise<number>>().mockResolvedValue(csvLinkCount),
+      getAttribute: vi
+        .fn<() => Promise<string | null>>()
+        .mockResolvedValue("/cf/csv?from=2027%2F01%2F01&month=1&year=2027"),
+    } as unknown as Locator;
+    const amountCell = {
+      textContent: vi.fn<() => Promise<string | null>>().mockResolvedValue("0円"),
+    } as unknown as Locator;
+    const summaryCells = {
+      nth: vi.fn<(index: number) => Locator>().mockReturnValue(amountCell),
+    } as unknown as Locator;
+    const summaryRow = {
+      locator: vi.fn<(selector: string) => Locator>().mockReturnValue(summaryCells),
+    } as unknown as Locator;
+    const summaryRows = {
+      first: vi.fn<() => Locator>().mockReturnValue(summaryRow),
+    } as unknown as Locator;
+    const detailRows = {
+      count: vi.fn<() => Promise<number>>().mockResolvedValue(0),
+    } as unknown as Locator;
+    let missing: Locator;
+    missing = {
+      first: vi.fn<() => Locator>(() => missing),
+      count: vi.fn<() => Promise<number>>().mockResolvedValue(0),
+    } as unknown as Locator;
+
+    return {
+      getByText: vi
+        .fn<(text: string) => Locator>()
+        .mockReturnValue(createEmptyMessageLocator(visibilities)),
+      locator: vi.fn<(selector: string) => Locator>().mockImplementation((selector) => {
+        if (selector === ".fc-header-title h2") return monthHeader;
+        if (selector === "a[href*='/cf/csv']") return csvLink;
+        if (selector === "#monthly_total_table_kakeibo tbody tr") return summaryRows;
+        if (selector === "#cf-detail-table tbody > tr") return detailRows;
+        return missing;
+      }),
+    } as unknown as Page;
+  }
+
+  test("2027-01-01 のような月初空月(0円集計・CSVリンクあり・空メッセージ表示)を0件として返す", async () => {
+    const page = createEmptyCashFlowPage([true], 1);
+
+    await expect(extractCashFlowFromPage(page)).resolves.toEqual({
+      month: "2027-01",
+      periodStart: "2027-01-01",
+      periodEnd: "2027-01-31",
+      isComplete: true,
+      totalIncome: 0,
+      totalExpense: 0,
+      balance: 0,
+      items: [],
+    });
+  });
+
+  test("空メッセージがない0件ページは壊れたページとして失敗する", async () => {
+    const page = createEmptyCashFlowPage([], 1);
+
+    await expect(extractCashFlowFromPage(page)).rejects.toThrow(
+      "Could not verify an explicit empty cash flow period",
     );
   });
 });
@@ -136,6 +286,9 @@ describe("scrapeCashFlowHistory", () => {
     const page = {
       goto: vi.fn<() => Promise<null>>().mockResolvedValue(null),
       evaluate: vi.fn<(callback: unknown, argument: string) => Promise<void>>().mockResolvedValue(),
+      getByText: vi
+        .fn<(text: string) => Locator>()
+        .mockReturnValue(createEmptyMessageLocator([true])),
       locator: vi.fn<(selector: string) => Locator>().mockImplementation((selector) => {
         if (selector === "#cf-detail-table") return detailTable;
         if (selector === "a[href*='/cf/csv']") return csvLink;
@@ -190,6 +343,9 @@ describe("scrapeCashFlowHistory", () => {
           .fn<() => Promise<Error>>()
           .mockResolvedValue(new Error("response body failed")),
       }),
+      getByText: vi
+        .fn<(text: string) => Locator>()
+        .mockReturnValue(createEmptyMessageLocator([true])),
       locator: vi.fn<(selector: string) => unknown>((selector) => {
         if (selector === "#cf-detail-table") {
           return { waitFor: vi.fn<() => Promise<void>>().mockResolvedValue(undefined) };

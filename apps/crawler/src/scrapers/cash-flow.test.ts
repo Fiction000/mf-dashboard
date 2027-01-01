@@ -106,8 +106,15 @@ describe("getCashFlow", () => {
       if (selector === "#cf-detail-table tbody > tr") return detailRows;
       throw new Error(`Unexpected selector: ${selector}`);
     });
+    const emptyMessage = {
+      count: vi.fn<() => Promise<number>>().mockResolvedValue(1),
+      nth: vi.fn<(index: number) => Locator>().mockReturnValue({
+        isVisible: vi.fn<() => Promise<boolean>>().mockResolvedValue(true),
+      } as unknown as Locator),
+    } as unknown as Locator;
     const page = {
       goto: vi.fn<() => Promise<null>>().mockResolvedValue(null),
+      getByText: vi.fn<(text: string) => Locator>().mockReturnValue(emptyMessage),
       locator,
     } as unknown as Page;
 
@@ -191,8 +198,15 @@ describe("getCashFlow", () => {
       if (selector === "#cf-detail-table tbody > tr") return detailRows;
       throw new Error(`Unexpected selector: ${selector}`);
     });
+    const emptyMessage = {
+      count: vi.fn<() => Promise<number>>().mockResolvedValue(1),
+      nth: vi.fn<(index: number) => Locator>().mockReturnValue({
+        isVisible: vi.fn<() => Promise<boolean>>().mockResolvedValue(true),
+      } as unknown as Locator),
+    } as unknown as Locator;
     const page = {
       goto: vi.fn<() => Promise<null>>().mockResolvedValue(null),
+      getByText: vi.fn<(text: string) => Locator>().mockReturnValue(emptyMessage),
       locator,
       evaluate,
       waitForResponse: vi.fn<() => Promise<Response>>().mockResolvedValue(fetchResponse),

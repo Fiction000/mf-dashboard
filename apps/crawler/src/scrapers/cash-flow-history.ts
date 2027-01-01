@@ -24,6 +24,7 @@ export const SUMMARY_COLUMNS = { INCOME: 0, EXPENSE: 2, BALANCE: 4 } as const;
 const TEXT_TIMEOUT = 1000;
 const SUMMARY_TIMEOUT = 3000;
 const CASH_FLOW_AJAX_STATE = "__mfDashboardCashFlowAjax";
+const EMPTY_CASH_FLOW_MESSAGE = "収入・支出履歴がありません";
 const CASH_FLOW_AMOUNT_PATTERN =
   /^(?:(?:[+\-−▲][¥$]?)|(?:[¥$][+\-−▲]?))?(?:\d{1,3}(?:,\d{3})+|\d+)(?:円)?$/;
 
@@ -36,6 +37,15 @@ export function isSupportedCashFlowAmount(value: string): boolean {
   return CASH_FLOW_AMOUNT_PATTERN.test(normalized);
 }
 
+async function hasVisibleEmptyCashFlowMessage(page: Page): Promise<boolean> {
+  const matches = page.getByText(EMPTY_CASH_FLOW_MESSAGE);
+  const count = await matches.count();
+  for (let i = 0; i < count; i++) {
+    if (await matches.nth(i).isVisible()) return true;
+  }
+  return false;
+}
+
 export async function verifyCashFlowRowsComplete(
   page: Page,
   detailCount: number,
@@ -43,10 +53,15 @@ export async function verifyCashFlowRowsComplete(
 ): Promise<void> {
   if (detailCount > 0) return;
 
+  const hasZeroTotals =
+    totals.length > 0 && totals.every((total) => Number.isFinite(total) && total === 0);
+  const hasEmptyMessage = await hasVisibleEmptyCashFlowMessage(page);
+  if (hasZeroTotals && hasEmptyMessage) return;
+
   const hasCsvLink = (await page.locator("a[href*='/cf/csv']").count()) > 0;
-  if (hasCsvLink || totals.some((total) => total !== 0)) {
-    throw new Error("Could not verify an explicit empty cash flow period");
-  }
+  throw new Error(
+    `Could not verify an explicit empty cash flow period (csvLink=${hasCsvLink}, nonZeroTotals=${!hasZeroTotals}, emptyMessage=${hasEmptyMessage})`,
+  );
 }
 
 export function parseCashFlowMonthHeader(headerText: string | null): string | null {
