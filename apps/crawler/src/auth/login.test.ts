@@ -19,7 +19,7 @@ import { login } from "./login.js";
 function createPage(
   finalUrl: string,
   { abortAccountsOnce = false, viaPassword = false } = {},
-): Page {
+): { page: Page; waitForURL: ReturnType<typeof vi.fn> } {
   let currentUrl: string = mfUrls.auth.signIn;
   let accountsNavigationAborted = false;
   const locator = {
@@ -37,7 +37,17 @@ function createPage(
   };
   otpLocator.first.mockReturnValue(otpLocator);
 
-  return {
+  const waitForURL = vi.fn<(matcher: unknown) => Promise<void>>((matcher) => {
+    if (typeof matcher === "function") {
+      return Promise.reject(new Error("URL did not change"));
+    }
+    if (typeof matcher === "string") {
+      currentUrl = finalUrl;
+    }
+    return Promise.resolve();
+  });
+
+  const page = {
     goto: vi.fn<(url: string) => Promise<null>>().mockImplementation(async (url) => {
       if (url === mfUrls.signIn) {
         currentUrl = viaPassword ? mfUrls.auth.password : finalUrl;
@@ -57,16 +67,10 @@ function createPage(
     url: vi.fn<() => string>(() => currentUrl),
     waitForLoadState: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
     waitForTimeout: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
-    waitForURL: vi.fn<(matcher: unknown) => Promise<void>>((matcher) => {
-      if (typeof matcher === "function") {
-        return Promise.reject(new Error("URL did not change"));
-      }
-      if (typeof matcher === "string") {
-        currentUrl = finalUrl;
-      }
-      return Promise.resolve();
-    }),
+    waitForURL,
   } as unknown as Page;
+
+  return { page, waitForURL };
 }
 
 describe("login", () => {
@@ -79,28 +83,32 @@ describe("login", () => {
   });
 
   test("rejects when the browser remains on the MFID sign-in page", async () => {
-    const page = createPage("https://id.moneyforward.com/sign_in");
+    const { page } = createPage("https://id.moneyforward.com/sign_in");
 
     await expect(login(page)).rejects.toThrow("Login failed");
     expect(log).not.toHaveBeenCalledWith("Login successful!");
   });
 
   test("resolves when the browser reaches Money Forward ME", async () => {
-    const page = createPage(mfUrls.accounts, { viaPassword: true });
+    const { page, waitForURL } = createPage(mfUrls.accounts, { viaPassword: true });
 
     await expect(login(page)).resolves.toBeUndefined();
     expect(log).toHaveBeenCalledWith("Login successful!");
+    expect(waitForURL).toHaveBeenNthCalledWith(1, /https:\/\/(id\.)?moneyforward\.com\/.*/, {
+      timeout: 30000,
+      waitUntil: "domcontentloaded",
+    });
   });
 
   test("rejects the public Money Forward home page", async () => {
-    const page = createPage(mfUrls.home);
+    const { page } = createPage(mfUrls.home);
 
     await expect(login(page)).rejects.toThrow("Login failed");
     expect(log).not.toHaveBeenCalledWith("Login successful!");
   });
 
   test("retries the authenticated-page probe after aborted navigation", async () => {
-    const page = createPage(mfUrls.accounts, {
+    const { page } = createPage(mfUrls.accounts, {
       abortAccountsOnce: true,
       viaPassword: true,
     });
@@ -110,7 +118,7 @@ describe("login", () => {
   });
 
   test("rejects a lookalike Money Forward origin", async () => {
-    const page = createPage("https://moneyforward.com.attacker.example/");
+    const { page } = createPage("https://moneyforward.com.attacker.example/");
 
     await expect(login(page)).rejects.toThrow("Login failed");
     expect(log).not.toHaveBeenCalledWith("Login successful!");

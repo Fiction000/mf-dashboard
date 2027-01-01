@@ -1,11 +1,13 @@
 import type { RegisteredAccounts } from "@mf-dashboard/db/types";
-import type { Page } from "playwright";
+import { mfUrls } from "@mf-dashboard/meta/urls";
+import type { Locator, Page } from "playwright";
 import { describe, test, expect, vi } from "vitest";
 import { createManualHoldingKey } from "./manual-holding-accounts.js";
 import {
   attachManualHoldingReference,
   createLinkedPnsRowFingerprint,
   getLinkedAccountDetailSource,
+  getPortfolio,
   hasRequiredPnsColumns,
   haveSamePnsRowMultiset,
   identifyTableTypeFromTitle,
@@ -534,5 +536,74 @@ describe("parseFundPortfolioItem", () => {
       unrealizedGain: undefined,
       unrealizedGainPct: undefined,
     });
+  });
+});
+
+describe("getPortfolio navigation retries", () => {
+  function createPortfolioPage(abortedUrls: Set<string>) {
+    const emptyLocator = {
+      all: vi.fn<() => Promise<Locator[]>>().mockResolvedValue([]),
+      count: vi.fn<() => Promise<number>>().mockResolvedValue(0),
+      evaluateAll: vi.fn<() => Promise<unknown[]>>().mockResolvedValue([]),
+      first: vi.fn<() => Locator>(),
+      locator: vi.fn<() => Locator>(),
+      nth: vi.fn<() => Locator>(),
+      textContent: vi.fn<() => Promise<string>>().mockResolvedValue("100,000円"),
+      waitFor: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
+    } as unknown as Locator;
+    (emptyLocator as unknown as { first: ReturnType<typeof vi.fn> }).first.mockReturnValue(
+      emptyLocator,
+    );
+    (emptyLocator as unknown as { locator: ReturnType<typeof vi.fn> }).locator.mockReturnValue(
+      emptyLocator,
+    );
+    (emptyLocator as unknown as { nth: ReturnType<typeof vi.fn> }).nth.mockReturnValue(
+      emptyLocator,
+    );
+
+    const seen = new Set<string>();
+    const goto = vi.fn<Page["goto"]>().mockImplementation(async (url) => {
+      if (abortedUrls.has(url) && !seen.has(url)) {
+        seen.add(url);
+        throw new Error(`page.goto: net::ERR_ABORTED at ${url}`);
+      }
+      return null;
+    });
+
+    const page = {
+      goto,
+      isClosed: vi.fn<Page["isClosed"]>(() => false),
+      locator: vi.fn<() => Locator>(() => emptyLocator),
+    } as unknown as Page;
+
+    return { goto, page };
+  }
+
+  test("retries /bs/history and /bs/portfolio navigation on ERR_ABORTED via gotoWithRetry", async () => {
+    vi.useFakeTimers();
+    try {
+      const { goto, page } = createPortfolioPage(new Set([mfUrls.assetHistory, mfUrls.portfolio]));
+
+      const promise = getPortfolio(page);
+      await vi.runAllTimersAsync();
+      const result = await promise;
+
+      expect(result).toEqual({ items: [], totalAssets: 100000 });
+      expect(goto).toHaveBeenCalledTimes(4);
+      expect(goto).toHaveBeenNthCalledWith(1, mfUrls.assetHistory, {
+        waitUntil: "domcontentloaded",
+      });
+      expect(goto).toHaveBeenNthCalledWith(2, mfUrls.assetHistory, {
+        waitUntil: "domcontentloaded",
+      });
+      expect(goto).toHaveBeenNthCalledWith(3, mfUrls.portfolio, {
+        waitUntil: "domcontentloaded",
+      });
+      expect(goto).toHaveBeenNthCalledWith(4, mfUrls.portfolio, {
+        waitUntil: "domcontentloaded",
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
